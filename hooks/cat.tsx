@@ -50,7 +50,7 @@ const FLY_H = 5
 const STAR = 3
 const STAR_LIFE = 10
 
-type Code = 'B' | 'L' | 'W' | 'P' | 'H' | 'N' | 'E' | 'o' | 'D' | 'R' | 'X' | 'Y' | 'F' | 'K' | 'G' | 'C' | 'S'
+type Code = 'B' | 'L' | 'W' | 'P' | 'H' | 'N' | 'E' | 'T' | 'o' | 'D' | 'R' | 'X' | 'Y' | 'F' | 'K' | 'G' | 'C' | 'S'
 type Grid = (Code | null)[][]
 type Point = readonly [number, number]
 
@@ -64,6 +64,8 @@ const COLORS: Record<Code, string> = {
   N: '#8d909c',
   // Inside the ears: a soft pink.
   E: '#c98a9a',
+  // The tongue, licking: a brighter pink than the ears.
+  T: '#e97f98',
   o: '#8d909c',
   // Dust: a warm, dusty gray that reads on dark and light themes.
   D: '#a89f8e',
@@ -210,7 +212,7 @@ function seam(g: Grid, points: readonly Point[]) {
   path(g, points, 0.55, 'L', 'B')
 }
 
-const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'G', 'C'])
+const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C'])
 
 // The light rim: every empty pixel touching the drawing, `width` pixels
 // thick (a finer grid needs more of them for the same rim).
@@ -260,6 +262,8 @@ type HeadSpec = {
   tilt?: number
   /** Side on, facing the sprite's right: one eye, a muzzle; turn is unused. */
   isProfile?: boolean
+  /** Side on only: the tongue out under the nose, licking. */
+  isTongueOut?: boolean
 }
 
 // Turns a point about (cx, cy) by angle (radians, clockwise on screen).
@@ -350,6 +354,10 @@ function profileHead(g: Grid, h: HeadSpec) {
   }
   tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
   tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
+  if (h.isTongueOut) {
+    const [tx, ty] = at(11.2, 6.3)
+    tiltedEllipse(g, tx, ty, 1.6 * s, 1.15 * s, tilt, 'T')
+  }
   const es = s * EYE_SCALE
   const [ex, ey] = at(5.3, 0)
   eye(g, ex, ey, 4.3 * es * 0.7, 4.6 * es, h)
@@ -521,17 +529,33 @@ type PoseArgs = { g: Grid; v: View; ox: number }
 
 function sit({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
+  // Licking, the head turns side on toward the sprite's right, so the tail
+  // curls round the other side, out of the way of the paw and tongue.
+  const isLicking = v.paw === 'lick'
+  const tail: Point[] = [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]]
   // Startled, the tail bristles to a bottle brush.
-  path(g, [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]], v.isPuffed ? 2.8 : 1.7, 'B')
+  path(g, isLicking ? tail.map(([x, y]): Point => [54 - x, y]) : tail, v.isPuffed ? 2.8 : 1.7, 'B')
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   seam(g, [[24.5, 33], [24.5, 39.6]])
   seam(g, [[29.5, 33], [29.5, 39.6]])
   const hx = 27 + v.headDx
   const hy = 15.8 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 1, turn: v.turn, eyes: v.eyes, ox, oy: v.oy })
+  // Licking, the head turns side on and dips to the paw, tongue out, a seam
+  // round it to part the chin from the chest.
+  head(g, {
+    cx: hx,
+    cy: hy,
+    s: 1,
+    turn: v.turn,
+    eyes: v.eyes,
+    ox,
+    oy: v.oy,
+    ...(isLicking ? { isProfile: true, isTongueOut: true, isSeamed: true, tilt: 0.25 } : {}),
+  })
   switch (v.paw) {
     case 'lick':
-      limb(g, [25, 31], [26.5, 25.5 - v.pawT * 1.5], 2.1)
+      // Raised to the mouth: up to the tongue and back as it licks.
+      limb(g, [30.5, 31.5], [38.8, 28.3 - v.pawT * 1.2], 2.1)
       break
     case 'wave':
       limb(g, [21.5, 29], [15.5 + v.pawT * 1.5, 20.5], 2.1)
