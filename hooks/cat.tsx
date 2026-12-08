@@ -4,16 +4,20 @@ import type { ClientModule, ClientSurface } from 'claude-code'
 // Geometry. One sprite pixel, in monospaced cells.
 // ---------------------------------------------------------------------------
 
-const PW = 0.16
+// A cell's width over its height on screen. The surface does not say, so it
+// is measured: about 0.49 in the desktop app (0.4 would be a terminal's).
+// Pixels are made square for it; if the cat looks stretched, tune this.
+const CELL_ASPECT = 0.49
 const PH = 0.064
+const PW = PH / CELL_ASPECT
 const CW = 54
 const CH = 40
 const REGION_ROWS = 3
 const TICK_MS = 100
 
 // The easter-egg face uses coarser pixels so its many rows stay cheap.
-const FPW = 0.32
 const FPH = 0.128
+const FPW = FPH / CELL_ASPECT
 const FW = 72
 const FH = 54
 
@@ -46,7 +50,7 @@ const FLY_H = 5
 const STAR = 3
 const STAR_LIFE = 10
 
-type Code = 'B' | 'L' | 'W' | 'P' | 'H' | 'N' | 'o' | 'D' | 'R' | 'X' | 'Y' | 'F' | 'K' | 'G' | 'C' | 'S'
+type Code = 'B' | 'L' | 'W' | 'P' | 'H' | 'N' | 'E' | 'o' | 'D' | 'R' | 'X' | 'Y' | 'F' | 'K' | 'G' | 'C' | 'S'
 type Grid = (Code | null)[][]
 type Point = readonly [number, number]
 
@@ -58,6 +62,8 @@ const COLORS: Record<Code, string> = {
   P: '#0e0e12',
   H: '#ffffff',
   N: '#8d909c',
+  // Inside the ears: a soft pink.
+  E: '#c98a9a',
   o: '#8d909c',
   // Dust: a warm, dusty gray that reads on dark and light themes.
   D: '#a89f8e',
@@ -84,6 +90,16 @@ function grid(w: number, h: number): Grid {
   return Array.from({ length: h }, () => Array<Code | null>(w).fill(null))
 }
 
+// The cat is drawn finer than its shapes are measured: each sprite pixel of
+// the shapes becomes RES×RES grid pixels, so curves come out smoother.
+// 1 is the original pixel look. A grid pixel should not be smaller than a
+// screen pixel, or the screen drops some and the two eyes come out unlike:
+// a sprite pixel is about 1.5 screen pixels in the desktop app, so 1.5.
+const RES = 1.5
+// Grid pixels per shape unit while shapes are drawn: RES inside compose,
+// 1 for everything else (the ball, dust, the big face).
+let scale = 1
+
 function at(g: Grid, x: number, y: number): Code | null {
   return g[y]?.[x] ?? null
 }
@@ -100,13 +116,14 @@ function paint(
   c: Code,
   only?: Code,
 ) {
+  const k = scale
   const w = g[0]?.length ?? 0
-  const y1 = Math.min(g.length - 1, Math.ceil(box[3]))
-  const x1 = Math.min(w - 1, Math.ceil(box[2]))
-  for (let y = Math.max(0, Math.floor(box[1])); y <= y1; y++) {
-    for (let x = Math.max(0, Math.floor(box[0])); x <= x1; x++) {
+  const y1 = Math.min(g.length - 1, Math.ceil(box[3] * k))
+  const x1 = Math.min(w - 1, Math.ceil(box[2] * k))
+  for (let y = Math.max(0, Math.floor(box[1] * k)); y <= y1; y++) {
+    for (let x = Math.max(0, Math.floor(box[0] * k)); x <= x1; x++) {
       if (only !== undefined && at(g, x, y) !== only) continue
-      if (isInside(x + 0.5, y + 0.5)) put(g, x, y, c)
+      if (isInside((x + 0.5) / k, (y + 0.5) / k)) put(g, x, y, c)
     }
   }
 }
@@ -175,21 +192,24 @@ function seam(g: Grid, points: readonly Point[]) {
   path(g, points, 0.55, 'L', 'B')
 }
 
-const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'G', 'C'])
+const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'G', 'C'])
 
-// The light rim: every empty pixel touching the drawing.
-function rim(g: Grid) {
+// The light rim: every empty pixel touching the drawing, `width` pixels
+// thick (a finer grid needs more of them for the same rim).
+function rim(g: Grid, width = 1) {
   const h = g.length
   const w = g[0]?.length ?? 0
-  const edge: Point[] = []
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (at(g, x, y)) continue
-      const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
-      if (near.some(c => c !== null && SOLID.has(c))) edge.push([x, y])
+  for (let pass = 0; pass < width; pass++) {
+    const edge: Point[] = []
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (at(g, x, y)) continue
+        const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
+        if (near.some(c => c !== null && (SOLID.has(c) || (pass > 0 && c === 'o')))) edge.push([x, y])
+      }
     }
+    for (const [x, y] of edge) put(g, x, y, 'o')
   }
-  for (const [x, y] of edge) put(g, x, y, 'o')
 }
 
 // ---------------------------------------------------------------------------
@@ -218,10 +238,44 @@ type HeadSpec = {
   isTwitching?: boolean
   /** Seen from behind: no face. */
   isBack?: boolean
+  /** The whole head tipped over about its centre (radians, clockwise). */
+  tilt?: number
 }
 
+// Turns a point about (cx, cy) by angle (radians, clockwise on screen).
+function turnAbout(p: Point, cx: number, cy: number, angle: number): Point {
+  if (!angle) return p
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const dx = p[0] - cx
+  const dy = p[1] - cy
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
+}
+
+// An ellipse turned by angle (radians, clockwise on screen).
+function tiltedEllipse(g: Grid, cx: number, cy: number, rx: number, ry: number, angle: number, c: Code, only?: Code) {
+  if (!angle) return ellipse(g, cx, cy, rx, ry, c, only)
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const r = Math.max(rx, ry)
+  paint(
+    g,
+    [cx - r, cy - r, cx + r, cy + r],
+    (px, py) => {
+      const dx = px - cx
+      const dy = py - cy
+      return ((dx * cos + dy * sin) / rx) ** 2 + ((-dx * sin + dy * cos) / ry) ** 2 <= 1
+    },
+    c,
+    only,
+  )
+}
+
+// Eye size against the head: 1 is the original, lower is smaller.
+const EYE_SCALE = 0.8
+
 function eye(g: Grid, ex: number, ey: number, rx: number, ry: number, h: HeadSpec) {
-  const s = h.s
+  const s = h.s * EYE_SCALE
   if (h.eyes === 'shock') {
     ellipse(g, ex, ey, rx * 1.08, ry * 1.08, 'W')
     ellipse(g, ex, ey, 1.1 * s, 1.1 * s, 'P', 'W')
@@ -235,46 +289,79 @@ function eye(g: Grid, ex: number, ey: number, rx: number, ry: number, h: HeadSpe
     ellipse(g, px, py, Math.min(pr, rx * 0.8), pr, 'P', 'W')
     const shine = Math.max(0.75, 0.95 * s)
     ellipse(g, px - 1.1 * s, py - 1.1 * s, shine, shine, 'H', 'P')
-    if (s >= 1.5) ellipse(g, px + 1.3 * s, py + 1.3 * s, 0.45 * s, 0.45 * s, 'H', 'P')
+    if (h.s >= 1.5) ellipse(g, px + 1.3 * s, py + 1.3 * s, 0.45 * s, 0.45 * s, 'H', 'P')
     return
   }
-  const bend = h.eyes === 'closed' ? 1 : h.eyes === 'happy' ? -1 : 0
+  // An upside-down head turns its curves over too, so happy still reads happy.
+  const bend = (h.eyes === 'closed' ? 1 : h.eyes === 'happy' ? -1 : 0) * (h.isFlipped ? -1 : 1)
   const points: Point[] = []
   for (let i = 0; i <= 6; i++) {
     const u = -1 + i / 3
-    points.push([ex + u * rx * 0.8, ey + bend * ((1 - u * u) * 1.4 - 0.4) * s])
+    const p: Point = [ex + u * rx * 0.8, ey + bend * ((1 - u * u) * 1.4 - 0.4) * s]
+    points.push(turnAbout(p, ex, ey, h.tilt ?? 0))
   }
   path(g, points, 0.55 * Math.max(1, s * 0.8), 'L')
 }
+
+// The inner ear's size against the ear: lower leaves a wider black edge.
+const EAR_INNER = 0.55
+// How far a startled ear turns out (radians): about 60°.
+const EAR_FLAT_ANGLE = Math.PI / 3
 
 function head(g: Grid, h: HeadSpec) {
   const { cx, cy, s } = h
   const up = h.isFlipped ? -1 : 1
   const shift = h.turn * 2.8 * s
   const earShift = h.turn * 1.2 * s
+  const tilt = h.tilt ?? 0
+  // Startled: both ears turn out and back, flat to the sides.
+  const isFlat = h.eyes === 'shock'
   for (const side of [-1, 1]) {
     const ex = cx + earShift
     const isFlicked = h.isTwitching === true && side === -1
-    triangle(
-      g,
+    let ear: Point[] = [
       [ex + side * 11.6 * s, cy - up * 1.5 * s],
       [ex + side * 2.2 * s, cy - up * 7.8 * s],
       isFlicked ? [ex + side * 14 * s, cy - up * 11.5 * s] : [ex + side * 10.2 * s, cy - up * 15.5 * s],
-      'B',
-    )
+    ]
+    if (isFlat) {
+      // Turned about where the ear meets the head, tip outward.
+      const px = ex + side * 7 * s
+      const py = cy - up * 6 * s
+      const angle = side * up * EAR_FLAT_ANGLE
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      ear = ear.map(([x, y]): Point => {
+        const dx = x - px
+        const dy = y - py
+        return [px + dx * cos - dy * sin, py + dx * sin + dy * cos]
+      })
+    }
+    const [a, b, c] = ear.map(p => turnAbout(p, cx, cy, tilt)) as [Point, Point, Point]
+    triangle(g, a, b, c, 'B')
+    if (h.isBack) continue
+    // The inside of the ear: the same shape drawn smaller about its middle,
+    // leaving a black edge. The head, drawn next, covers its lower part.
+    const mx = (a[0] + b[0] + c[0]) / 3
+    const my = (a[1] + b[1] + c[1]) / 3
+    const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
+    triangle(g, inner(a), inner(b), inner(c), 'E')
   }
-  if (h.isSeamed) ellipse(g, cx, cy, 11.8 * s + 0.9, 9.6 * s + 0.9, 'L', 'B')
-  ellipse(g, cx, cy, 11.8 * s, 9.6 * s, 'B')
+  if (h.isSeamed) tiltedEllipse(g, cx, cy, 11.8 * s + 0.9, 9.6 * s + 0.9, tilt, 'L', 'B')
+  tiltedEllipse(g, cx, cy, 11.8 * s, 9.6 * s, tilt, 'B')
   if (h.isBack) return
   for (const side of [-1, 1]) {
     const isFar = h.turn !== 0 && side === Math.sign(h.turn)
-    eye(g, cx + side * 5.6 * s + shift, cy + up * 1.2 * s, 4.3 * s * (isFar ? 0.82 : 1), 4.6 * s, h)
+    const es = s * EYE_SCALE
+    const [ex, ey] = turnAbout([cx + side * 5.6 * s + shift, cy + up * 1.2 * s], cx, cy, tilt)
+    eye(g, ex, ey, 4.3 * es * (isFar ? 0.82 : 1), 4.6 * es, h)
   }
   const nx = cx + shift * 1.15
   const ny = cy + up * 5.4 * s
-  ellipse(g, nx, ny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
+  const [tnx, tny] = turnAbout([nx, ny], cx, cy, tilt)
+  ellipse(g, tnx, tny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
   if (h.isSmiling) {
-    const m = (dx: number, dy: number): Point => [nx + dx * s, ny + up * dy * s]
+    const m = (dx: number, dy: number): Point => turnAbout([nx + dx * s, ny + up * dy * s], cx, cy, tilt)
     path(g, [m(-2.4, 1.2), m(-1.2, 2.3), m(0, 1.3), m(1.2, 2.3), m(2.4, 1.2)], 0.5, 'L')
   }
 }
@@ -291,11 +378,13 @@ type Kind =
   | 'pin'
   | 'stretch'
   | 'sleep'
-  | 'belly'
   | 'peek'
   | 'yarn'
   | 'laptop'
   | 'back'
+  | 'hang'
+  | 'fall'
+  | 'land'
 type Paw = 'none' | 'lick' | 'wave' | 'bat'
 
 type View = {
@@ -327,6 +416,8 @@ type View = {
   dot: { x: number; y: number; glow: boolean } | null
   /** Rows the whole sprite is raised off the edge, mid-leap. */
   lift: number
+  /** Carried by the scruff: how far it swings about it (radians, + puts the feet right on screen). */
+  swing: number
   /** The butterfly: left edge in columns, bottom in rows, wings spread. */
   fly: { x: number; y: number; isOpen: boolean } | null
   /** Fur on end, startled. */
@@ -363,6 +454,7 @@ const INITIAL_VIEW: View = {
   hearts: [],
   dot: null,
   lift: 0,
+  swing: 0,
   fly: null,
   isPuffed: false,
   stars: [],
@@ -490,8 +582,9 @@ function yarn({ g, v, ox }: PoseArgs): Point {
 
 // A filled box, by pixel centres.
 function box(g: Grid, x0: number, y0: number, x1: number, y1: number, c: Code) {
-  for (let y = Math.ceil(y0 - 0.5); y + 0.5 <= y1; y++) {
-    for (let x = Math.ceil(x0 - 0.5); x + 0.5 <= x1; x++) put(g, x, y, c)
+  const k = scale
+  for (let y = Math.ceil(y0 * k - 0.5); y + 0.5 <= y1 * k; y++) {
+    for (let x = Math.ceil(x0 * k - 0.5); x + 0.5 <= x1 * k; x++) put(g, x, y, c)
   }
 }
 
@@ -531,7 +624,9 @@ function back({ g, v }: PoseArgs): Point {
 }
 
 // Fur on end: spikes stand out all round the silhouette.
-function puff(g: Grid) {
+// On a finer grid (k > 1) the fur is fine strands instead: see fineFur.
+function puff(g: Grid, k = 1) {
+  if (k > 1) return fineFur(g, k)
   const first: Point[] = []
   g.forEach((row, y) =>
     row.forEach((c, x) => {
@@ -546,6 +641,56 @@ function puff(g: Grid) {
       const nx = x + dx
       const ny = y + dy
       if (!at(g, nx, ny) && (nx + ny) % 2 === 0) put(g, nx, ny, 'B')
+    }
+  }
+}
+
+// How far a strand of fur stands out, in sprite pixels: the shortest, and
+// how much longer the longest may be.
+const FUR_LENGTH = 1.6
+const FUR_SPREAD = 1.2
+// About one strand in this many grid pixels along the outline.
+const FUR_EVERY = 8
+
+// Fur on a grid of k pixels per sprite pixel: thin strands standing straight
+// out from the outline, of uneven length.
+function fineFur(g: Grid, k: number) {
+  const strands: { x: number; y: number; nx: number; ny: number; len: number }[] = []
+  g.forEach((row, y) =>
+    row.forEach((c, x) => {
+      if (c) return
+      const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
+      if (!near.includes('B')) return
+      const hash = (x * 73 + y * 151) % 97
+      if (hash % FUR_EVERY !== 0) return
+      // Outward: away from the fur round this point.
+      let nx = 0
+      let ny = 0
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (at(g, x + dx, y + dy) === 'B') {
+            nx -= dx
+            ny -= dy
+          }
+        }
+      }
+      const n = Math.hypot(nx, ny)
+      if (n === 0) return
+      // None from underneath, where it sits on the ground.
+      if (ny / n > 0.6) return
+      const len = (FUR_LENGTH + (FUR_SPREAD * (hash % 7)) / 6) * k
+      strands.push({ x, y, nx: nx / n, ny: ny / n, len })
+    }),
+  )
+  for (const s of strands) {
+    for (let t = 0; t <= s.len; t += 0.5) {
+      // Two pixels wide at the root, one at the tip.
+      const half = t < s.len * 0.5 ? 0.5 : 0
+      for (const side of half > 0 ? [-half, half] : [0]) {
+        const px = Math.round(s.x + s.nx * t - s.ny * side)
+        const py = Math.round(s.y + s.ny * t + s.nx * side)
+        if (!at(g, px, py)) put(g, px, py, 'B')
+      }
     }
   }
 }
@@ -620,22 +765,6 @@ function sleep({ g, v }: PoseArgs): Point {
   return [hx, hy]
 }
 
-function belly({ g, v, ox }: PoseArgs): Point {
-  const p = v.tail
-  const w = v.pawT
-  path(g, [[11, 32], [5.5, 28.5], [4.5, 23], [6.5 + p, 19]], 1.7, 'B')
-  ellipse(g, 24, 31, 14, 7.6, 'B')
-  seam(g, [[15, 29], [22, 31.2], [30, 30]])
-  limb(g, [14.5, 26], [12.5 + w, 18.5], 1.8)
-  limb(g, [20, 24.5], [20 - w, 17], 1.8)
-  limb(g, [28.5, 24.5], [29.5 + w, 17], 1.8)
-  limb(g, [33.5, 26], [35.5 - w, 19], 1.8)
-  const hx = 41
-  const hy = 26
-  head(g, { cx: hx, cy: hy, s: 0.82, turn: 0.2, eyes: v.eyes, ox, oy: v.oy, isFlipped: true, isSeamed: true })
-  return [hx, hy]
-}
-
 function peek({ g, v, ox }: PoseArgs): Point {
   const hx = 27
   const hy = 32 + v.peekY
@@ -650,6 +779,90 @@ function peek({ g, v, ox }: PoseArgs): Point {
   return [hx, hy]
 }
 
+// The hanging cat gets a wider canvas, with room either side to swing: the
+// head as big as when it sits, hunched down into a round body. About as tall
+// as the region before it grows, so it shows whole even there. The canvas is
+// centred on the standard frame; the scruff it hangs from is at its top middle.
+const HANG_W = 90
+// Blank rows over the drawing, for the ears as it swings.
+const HANG_TOP = 4
+const HANG_H = 50 + HANG_TOP
+const HANG_DX = -(HANG_W - CW) / 2
+// The scruff: across in the standard frame, down in the hanging canvas.
+const SCRUFF_X = CW / 2
+const SCRUFF_Y = 5 + HANG_TOP
+
+// Dangling, hunched: the head sunk low into the shoulders and turned a
+// little, a round body under it, fore paws limp in front of the belly, short
+// hind legs and the tail hanging. The whole cat turns about the scruff by
+// v.swing. Held, the pinched skin is a small bump at the top of the head and
+// the tail droops out to one side; let go and falling, the scruff is smooth,
+// the hind legs part and the tail hangs straight down between them.
+function dangle(g: Grid, v: View, isHeld: boolean): Point {
+  const cx = HANG_W / 2
+  // Drawn facing right and mirrored after, so a left-facing cat turns the
+  // other way here to swing the same way on screen.
+  const angle = -v.swing * v.facing
+  // y as drawn upright, below the blank rows.
+  const place = (dx: number, y: number): Point => turnAbout([cx + dx, y + HANG_TOP], cx, SCRUFF_Y, angle)
+  const oval = (dx: number, y: number, rx: number, ry: number) => {
+    const [x, oy] = place(dx, y)
+    tiltedEllipse(g, x, oy, rx, ry, angle, 'B')
+  }
+  const p = v.tail
+  if (isHeld) {
+    oval(0.5, 7.6, 2.6, 3)
+    // The root goes with the body; the rest hangs down from it, whichever way
+    // the body leans.
+    const [rx, ry] = place(7, 40)
+    path(g, [[rx, ry], [rx + 3.5, ry + 2.3], [rx + 5 + p * 0.5, ry + 4.6], [rx + 4.8 + p, ry + 6.6]], 1.6, 'B')
+  } else {
+    path(g, [place(0, 41), place(0.3 + p * 0.3, 44.5), place(p * 0.8, 47.4)], 1.6, 'B')
+  }
+  oval(0, 32, 9.6, 9.5)
+  oval(0, 36, 10.4, 6.8)
+  const spread = isHeld ? 5.4 : 7.6
+  capsule(g, place(-5, 40), place(-spread, 47.4), 2.3, 'B')
+  capsule(g, place(5, 40), place(spread, 47.4), 2.3, 'B')
+  // Limp: hanging down over the belly, the paws curling in at the wrist. Under
+  // the head, so their tops do not show.
+  for (const side of [-1, 1]) {
+    const x = side * 4.4
+    const arm = [place(x, 25), place(x - side * 0.2, 34), place(x - side * 1.4, 36.4)]
+    path(g, arm, 2.1 + 0.9, 'L', 'B')
+    path(g, arm, 2.1, 'B')
+  }
+  const [hx, hy] = place(0.5, 18.5)
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle })
+  return [hx, hy]
+}
+
+// Held up by the scruff.
+function hang({ g, v }: PoseArgs): Point {
+  return dangle(g, v, true)
+}
+
+// Let go, on the way down: still dangling as it was held.
+function fall({ g, v }: PoseArgs): Point {
+  return dangle(g, v, false)
+}
+
+// The moment it lands: squashed flat, legs bent out under it, the tail down
+// on the ground, eyes screwed shut.
+function land({ g, v }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[34, 37.5], [40, 38.4], [45 + p, 38.6]], 1.6, 'B')
+  ellipse(g, 27, 34, 11.6, 6, 'B')
+  for (const side of [-1, 1]) {
+    pad(g, 27 + side * 8.5, 38.6, 3.2, 1.6)
+    pad(g, 27 + side * 3.2, 38.9, 2.6, 1.3)
+  }
+  const hx = 27
+  const hy = 22
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true })
+  return [hx, hy]
+}
+
 const POSES: Record<Kind, (a: PoseArgs) => Point> = {
   sit,
   side,
@@ -658,30 +871,48 @@ const POSES: Record<Kind, (a: PoseArgs) => Point> = {
   pin,
   stretch,
   sleep,
-  belly,
   peek,
   yarn,
   laptop,
   back,
+  hang,
+  fall,
+  land,
 }
 
-type Frame = { g: Grid; eye: Point; isFace: boolean }
+/**
+ * g is `res` grid pixels per sprite pixel; eye is in sprite pixels. dx is
+ * where the frame's left edge is against the standard frame's, h its height,
+ * both in sprite pixels.
+ */
+type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number }
 
 function compose(v: View): Frame {
-  let g = grid(CW, CH)
+  const isHanging = v.kind === 'hang' || v.kind === 'fall'
+  const w = isHanging ? HANG_W : CW
+  const h = isHanging ? HANG_H : CH
+  let g = grid(w * RES, h * RES)
   // Mirroring flips the pupils, so a left-facing frame gets them pre-flipped.
-  let [ex, ey] = POSES[v.kind]({ g, v, ox: v.ox * v.facing })
-  if (v.isPuffed) puff(g)
+  const pose = (): Point => {
+    scale = RES
+    try {
+      return POSES[v.kind]({ g, v, ox: v.ox * v.facing })
+    } finally {
+      scale = 1
+    }
+  }
+  let [ex, ey] = pose()
+  if (v.isPuffed) puff(g, RES)
   if (v.sink > 0) {
-    g = [...grid(CW, Math.min(CH, v.sink)), ...g].slice(0, CH)
+    g = [...grid(w * RES, Math.round(Math.min(h, v.sink) * RES)), ...g].slice(0, h * RES)
     ey += v.sink
   }
   if (v.facing === -1) {
     for (const row of g) row.reverse()
-    ex = CW - ex
+    ex = w - ex
   }
-  rim(g)
-  return { g, eye: [ex, ey], isFace: false }
+  rim(g, Math.round(RES))
+  return { g, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
 }
 
 // The easter egg, in ticks: the cat ducks behind the prompt, two paws grip
@@ -736,7 +967,7 @@ function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
     for (const dx of [-2.2, 0, 2.2]) seam(g, [[px + dx, py + 0.8], [px + dx, py + 4.2]])
   }
   rim(g)
-  return { g, eye: [FACE_CX, cy], isFace: true }
+  return { g, eye: [FACE_CX, cy], isFace: true, res: 1, dx: 0, h: FH }
 }
 
 function ballFrame(spin: number): Grid {
@@ -882,15 +1113,13 @@ type Pose =
   | 'walk'
   | 'stand'
   | 'yarn'
-  | 'belly'
   | 'peek'
   | 'wave'
   | 'sleep'
   | 'wake'
-  // Petting: purring where it sits, on its back after a long pet, or a
+  // Petting: purring where it sits, or after a long pet now and then a
   // grumpy tail flick before it walks off.
   | 'pet'
-  | 'petBelly'
   | 'flick'
   // The laser dot: after it while it shows, then a look round for it.
   | 'laser'
@@ -902,6 +1131,12 @@ type Pose =
   | 'type'
   | 'startle'
   | 'spin'
+  // Picked up by the scruff and dragged; let go, it falls, lands squashed
+  // flat and shakes its fur out.
+  | 'carry'
+  | 'drop'
+  | 'land'
+  | 'shake'
 
 type Sim = {
   x: number
@@ -1033,13 +1268,53 @@ const SLEEP_FLY_CHANCE = 1 / 3000
 // changes things; a startle, then none for a while (failing tests aside);
 // a spin for passing tests.
 const TYPING_LINGER = 30
-const STARTLE_TICKS = 12
+// Fur on end and ears flat this long (ticks), then a shake of the head.
+const STARTLE_SHOCK = 9
+const STARTLE_TICKS = STARTLE_SHOCK + 3
 const STARTLE_COOL = 300
 const SPIN_TICKS = 15
 // What the laptop takes over: the cat's own idle doings while Claude works.
-const TYPE_OVER = new Set<Pose>(['sit', 'lick', 'bob', 'walk', 'stand', 'stretch', 'peek', 'belly', 'yarn', 'bug'])
+const TYPE_OVER = new Set<Pose>(['sit', 'lick', 'bob', 'walk', 'stand', 'stretch', 'peek', 'yarn', 'bug'])
 // While the person plays with it, pets it or it sleeps, work goes unremarked.
-const NO_REACT = new Set<Pose>(['pet', 'petBelly', 'flick', 'sleep', 'wake', 'search', 'laser'])
+const NO_REACT = new Set<Pose>(['pet', 'flick', 'sleep', 'wake', 'search', 'laser', 'carry', 'drop', 'land', 'shake'])
+
+// A press on the cat dragged this far picks it up by the scruff; less is a click.
+const CARRY_X = 0.6
+const CARRY_Y = 0.3
+// The swing as it is carried, a damped pendulum about the scruff: the pull
+// back to hanging straight, the damping, how hard the hand's moves (columns a
+// tick) push it, and the most it swings (radians, about 23°). Moved steadily
+// it leans back from the way it goes.
+const SWING_PULL = 0.3
+const SWING_DAMP = 0.2
+const SWING_PUSH = 0.1
+const SWING_MAX = 0.4
+// Swings shown in steps this fine (radians).
+const SWING_STEP = 0.04
+// The tail swings after the body, looser: the same, for the tail's angle, and
+// how far its tip goes (sprite pixels for each radian it trails, and at most).
+const TAIL_PULL = 0.3
+const TAIL_DAMP = 0.1
+const TAIL_PUSH = 0.08
+const TAIL_REACH = 10
+const TAIL_MAX = 5
+// Let go: it hangs on a moment as it starts to drop, then falls (rows a tick,
+// a tick) with its legs out, lands squashed flat, shakes its fur out (the
+// shake, then a pleased squint), then stays where it was put a while before
+// wandering again.
+const LET_GO_TICKS = 2
+const FALL = 0.1
+const LAND_TICKS = 3
+const SHAKE_FUR_TICKS = 7
+const SHAKE_TICKS = SHAKE_FUR_TICKS + 3
+// How far the body sways in the shake (columns) and the head the other way.
+const SHAKE_SWAY = 0.15
+const SHAKE_HEAD = 1.5
+const PUT_DOWN_IDLE: [number, number] = [200, 400]
+// The region is made tall for carrying while the pointer is over the cat, and
+// this long after (ticks): the desktop does not resize it mid-drag, so it has
+// to be tall before the press.
+const READY_TICKS = 10
 
 const NEAR = 12
 const RUN_STEP = 1.2
@@ -1062,18 +1337,14 @@ const STROKE_Y = 0.15
 const STROKE_TURNS = 3
 const STROKE_WINDOW = 15
 const PET_HOLD = 12
-// Petted this long without a break: on its back, or fed up.
+// Petted this long without a break: it purrs on, or now and then is fed up.
 const PET_LONG = 60
-const BELLY_CHANCE = 0.7
-// On its back it stays a moment after the petting stops: this, after
-// PET_HOLD runs out, about two seconds in all.
-const BELLY_LINGER = 8
+const PURR_ON_CHANCE = 0.7
 // Fed up: a tail flick, a walk off, then only flicks for this long.
 const FLICK_TICKS = 12
 const GRUMPY_TICKS = 100
-// A heart every so many ticks: sitting, on its back, asleep.
+// A heart every so many ticks: sitting, asleep.
 const HEART_EVERY = 7
-const BELLY_HEART_EVERY = 4
 const SLEEP_HEART_EVERY = 14
 const TWITCH_TICKS = 3
 // While hearts rise the region is asked to stay tall, again this often.
@@ -1132,7 +1403,6 @@ function start(surface: ClientSurface<View>) {
   let legY = 0
   let petHold = 0
   let petT = 0
-  let lingerT = 0
   let grumpyT = 0
   let flickT = 0
   let twitchT = 0
@@ -1150,6 +1420,19 @@ function start(surface: ClientSurface<View>) {
   let fly: Fly | null = null
   /** The cat's stalk of the butterfly. */
   let hunt: Laser | null = null
+  // A press on the cat, until it is dragged far enough to pick it up.
+  let grab: { x: number; y: number } | null = null
+  // Held by the scruff: the hand (columns across, rows above the prompt's
+  // edge) and the swing at the feet with its speed.
+  // ta and tva: the tail's own angle and speed.
+  let carry: { x: number; h: number; lastX: number; a: number; va: number; ta: number; tva: number } | null = null
+  // Falling once let go: rows above the edge, and speed.
+  let fallLift = 0
+  let fallVy = 0
+  let isCarryTall = false
+  // Ticks the region stays ready to carry: the pointer was over the cat.
+  let readyT = 0
+  let carryPing = 0
 
   const rand = () => {
     sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
@@ -1257,8 +1540,6 @@ function start(surface: ClientSurface<View>) {
         const isBatting = y.phase === 'bat' && y.pt >= 2 && y.pt <= 4
         return { ...v, ...look, kind: 'yarn', paw: isBatting ? 'bat' : 'none' }
       }
-      case 'belly':
-        return { ...v, kind: 'belly', pawT: Math.floor(t / 2) % 2 }
       case 'peek':
         return peekView(v)
       case 'sleep':
@@ -1281,8 +1562,6 @@ function start(surface: ClientSurface<View>) {
           tail: TAIL_SEQ[Math.floor(sim.clock / 6) % TAIL_SEQ.length] ?? 0,
         }
       }
-      case 'petBelly':
-        return { ...v, kind: 'belly', eyes: 'happy', pawT: Math.floor(t / 3) % 2 }
       case 'laser':
         return laser ? stalkView(v, laser) : v
       case 'bug': {
@@ -1304,13 +1583,13 @@ function start(surface: ClientSurface<View>) {
         }
       case 'startle': {
         // Up off the ground with its fur on end, then a shake of the head.
-        const isShocked = t < 9
+        const isShocked = t < STARTLE_SHOCK
         return {
           ...v,
           eyes: isShocked ? 'shock' : v.eyes,
           isPuffed: isShocked,
           lift: t < 5 ? round(0.5 * Math.sin((Math.PI * t) / 5)) : 0,
-          headDx: t >= 9 ? (t % 2 === 0 ? 1.5 : -1.5) : 0,
+          headDx: t >= STARTLE_SHOCK ?(t % 2 === 0 ? 1.5 : -1.5) : 0,
         }
       }
       case 'spin': {
@@ -1331,6 +1610,38 @@ function start(surface: ClientSurface<View>) {
         // Where did it go? A look one way, the other, and back.
         const look = t < 5 ? -1 : t < 10 ? 1 : -1
         return { ...v, ox: look, oy: 0, turn: round(look * 0.3 * sim.facing) }
+      }
+      case 'carry':
+        return carry
+          ? {
+              ...v,
+              kind: 'hang',
+              lift: round(carriedLift(carry)),
+              swing: surface.isMotionReduced ? 0 : round(Math.round(carry.a / SWING_STEP) * SWING_STEP),
+              // The tip, across the screen from the body's line, as drawn.
+              tail:
+                sim.facing *
+                clamp(Math.round(v.tail * 0.5 + (carry.ta - carry.a) * TAIL_REACH), -TAIL_MAX, TAIL_MAX),
+              ox: 0,
+              oy: 0,
+            }
+          : v
+      case 'drop':
+        return { ...v, kind: t < LET_GO_TICKS ? 'hang' : 'fall', lift: round(fallLift), ox: 0, oy: 0 }
+      case 'land':
+        return { ...v, kind: 'land', eyes: 'blink', ox: 0, oy: 0 }
+      case 'shake': {
+        if (t >= SHAKE_FUR_TICKS) return { ...v, eyes: 'happy' }
+        // Fur on end, the body swaying one way and the head the other.
+        const way = t % 2 === 0 ? 1 : -1
+        return {
+          ...v,
+          x: round(v.x + way * SHAKE_SWAY),
+          headDx: -way * SHAKE_HEAD,
+          tail: way * 2,
+          eyes: 'blink',
+          isPuffed: t < SHAKE_FUR_TICKS - 1,
+        }
       }
       default:
         return v
@@ -1484,7 +1795,8 @@ function start(surface: ClientSurface<View>) {
     } else if (r < 0.94 && !fly) {
       startBug()
     } else {
-      begin('belly', 30)
+      sim.facing = rand() < 0.5 ? 1 : -1
+      begin('stretch', 26)
     }
   }
 
@@ -1641,6 +1953,108 @@ function start(surface: ClientSurface<View>) {
       isTall = false
       surface.post({ tall: false })
     }
+    // Carried or falling, it needs the room above the prompt.
+    const isHeld = carry !== null || sim.pose === 'drop' || grab !== null || readyT > 0
+    if (isHeld) {
+      if (!isCarryTall || ++carryPing >= TALL_EVERY) {
+        isCarryTall = true
+        carryPing = 0
+        surface.post({ carry: true })
+      }
+    } else if (isCarryTall) {
+      isCarryTall = false
+      surface.post({ carry: false })
+    }
+  }
+
+  // Held by the scruff: the scruff at the hand, the feet no lower than the
+  // prompt's edge, the head no higher than the region's top.
+  // Feet no lower than the prompt's edge, the frame no higher than the region.
+  const carriedLift = (c: NonNullable<typeof carry>) =>
+    clamp(c.h - (HANG_H - SCRUFF_Y) * PH, 0, Math.max(0, rows() - HANG_H * PH))
+
+  const moveCarried = (px: number, py: number) => {
+    if (!carry) return
+    carry.x = px
+    carry.h = rows() - py
+    sim.x = clamp(px - SCRUFF_X * PW, 0, room())
+  }
+
+  // Picked up: whatever it was playing at stops, and it hangs from the hand.
+  const startCarry = (px: number, py: number) => {
+    grab = null
+    press = null
+    laser = null
+    clicks = 0
+    clickWait = 0
+    happyT = 0
+    petHold = 0
+    petT = 0
+    grumpyT = 0
+    flickT = 0
+    strokeTurns = []
+    lastPx = null
+    leaveFly()
+    sim.quiet = 0
+    sim.blink = 0
+    begin('carry', 0)
+    carry = { x: px, h: 0, lastX: px, a: 0, va: 0, ta: 0, tva: 0 }
+    moveCarried(px, py)
+    keepTall()
+  }
+
+  // Put down where it is: a little stay before it wanders off again.
+  const putDown = () => {
+    settle()
+    sim.idle = between(...PUT_DOWN_IDLE)
+  }
+
+  // Let go: it falls from where it hung, or is simply set down.
+  const dropCarry = () => {
+    const c = carry
+    if (!c) return
+    carry = null
+    const height = carriedLift(c)
+    if (surface.isMotionReduced) return putDown()
+    // Set down on the ground: no fall, only the landing.
+    if (height <= 0) return begin('land', LAND_TICKS)
+    fallLift = height
+    fallVy = 0
+    begin('drop', 0)
+  }
+
+  // The swing: the hand's moves push the feet the other way, and they swing
+  // back and settle.
+  const stepCarry = () => {
+    const c = carry
+    if (!c) return settle()
+    // A fling counts no more than a brisk move.
+    const moved = clamp(c.x - c.lastX, -2, 2)
+    c.lastX = c.x
+    c.va = clamp(c.va - SWING_PULL * c.a - SWING_DAMP * c.va - SWING_PUSH * moved, -SWING_MAX, SWING_MAX)
+    const a = c.a + c.va
+    // Out as far as it goes: it stops there and swings back.
+    if (Math.abs(a) > SWING_MAX) c.va = 0
+    c.a = clamp(a, -SWING_MAX, SWING_MAX)
+    // The tail trails the body, and the hand's moves flick it too.
+    c.tva = clamp(c.tva - TAIL_PULL * (c.ta - c.a) - TAIL_DAMP * c.tva - TAIL_PUSH * moved, -1, 1)
+    const trail = c.ta + c.tva - c.a
+    const most = TAIL_MAX / TAIL_REACH
+    if (Math.abs(trail) > most) c.tva = 0
+    c.ta = c.a + clamp(trail, -most, most)
+  }
+
+  // Down, and on landing a puff of dust at each side of its feet.
+  const stepDrop = () => {
+    if (sim.t <= LET_GO_TICKS) return
+    fallVy += FALL
+    fallLift -= fallVy
+    if (fallLift > 0) return
+    fallLift = 0
+    for (const side of [-1, 1]) {
+      dust.push({ x: sim.x + (27 + side * 6) * PW, y: 0, age: 0, drift: 0.12 * side })
+    }
+    begin('land', LAND_TICKS)
   }
 
   // Fed up: off a few columns, away from the hand.
@@ -1659,7 +2073,8 @@ function start(surface: ClientSurface<View>) {
   const isPlaying = () => yarnState?.isThrown === true || sim.pose === 'laser'
 
   // Whether petting reaches the cat now.
-  const canPet = () => !isPlaying()
+  const isHandled = () => sim.pose === 'carry' || sim.pose === 'drop' || sim.pose === 'land' || sim.pose === 'shake'
+  const canPet = () => !isPlaying() && !isHandled()
 
   // Claude at work. Counters seen while the cat could not react are taken as
   // read, so nothing old turns up later.
@@ -2072,11 +2487,6 @@ function start(surface: ClientSurface<View>) {
       flickT = 4
       return
     }
-    if (sim.pose === 'belly') begin('petBelly', 0)
-    if (sim.pose === 'petBelly') {
-      lingerT = BELLY_LINGER
-      return
-    }
     // Waving after a long turn finishes first; then it is petted.
     if (sim.pose !== 'pet' && sim.pose !== 'flick' && sim.pose !== 'wave') {
       begin('pet', 0)
@@ -2141,6 +2551,7 @@ function start(surface: ClientSurface<View>) {
       sim.oy = 0
     }
     if (happyT > 0) happyT--
+    if (readyT > 0) readyT--
     if (clickWait > 0 && --clickWait === 0) clicks = 0
     if (faceT >= 0) {
       if (++faceT >= FACE_TICKS) {
@@ -2151,7 +2562,8 @@ function start(surface: ClientSurface<View>) {
       return push()
     }
     if (surface.isMotionReduced) {
-      if (sim.pose !== 'sit') settle()
+      // Still sat, or held up without a swing.
+      if (sim.pose !== 'sit' && !(sim.pose === 'carry' && carry)) settle()
       dust = []
       hearts = []
       petHold = 0
@@ -2186,7 +2598,7 @@ function start(surface: ClientSurface<View>) {
     if (latest.done !== lastDone) {
       const isNew = latest.done > lastDone
       lastDone = latest.done
-      if (isNew && sim.pose !== 'sleep' && sim.pose !== 'wake' && !isBusyPlaying) {
+      if (isNew && sim.pose !== 'sleep' && sim.pose !== 'wake' && !isBusyPlaying && !isHandled()) {
         sim.facing = 1
         begin('wave', 24)
       }
@@ -2223,19 +2635,11 @@ function start(surface: ClientSurface<View>) {
         if (sim.t % HEART_EVERY === 1) addHeart()
         if (++petT >= PET_LONG) {
           petT = 0
-          if (rand() < BELLY_CHANCE) {
-            begin('petBelly', 0)
-            lingerT = BELLY_LINGER
-          } else {
+          if (rand() >= PURR_ON_CHANCE) {
             grumpyT = GRUMPY_TICKS
             begin('flick', FLICK_TICKS)
           }
         }
-        break
-      case 'petBelly':
-        if (petHold > 0) {
-          if (sim.t % BELLY_HEART_EVERY === 1) addHeart()
-        } else if (--lingerT <= 0) settle()
         break
       case 'flick':
         if (sim.t >= sim.dur) walkAway()
@@ -2268,6 +2672,18 @@ function start(surface: ClientSurface<View>) {
         if (sim.t % 3 === 1) addStars()
         if (sim.t >= sim.dur) settle()
         break
+      case 'carry':
+        stepCarry()
+        break
+      case 'drop':
+        stepDrop()
+        break
+      case 'land':
+        if (sim.t >= sim.dur) begin('shake', SHAKE_TICKS)
+        break
+      case 'shake':
+        if (sim.t >= sim.dur) putDown()
+        break
       default:
         if (sim.t >= sim.dur) settle()
     }
@@ -2281,15 +2697,17 @@ function start(surface: ClientSurface<View>) {
       const left = clamp(shown.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
       return [left + (f.eye[0] + 0.5) * FPW, rows() - FH * FPH + (f.eye[1] + 0.5) * FPH]
     }
-    return [shown.x + (f.eye[0] + 0.5) * PW, rows() - CH * PH - shown.lift + (f.eye[1] + 0.5) * PH]
+    return [shown.x + (f.dx + f.eye[0] + 0.5) * PW, rows() - f.h * PH - shown.lift + (f.eye[1] + 0.5) * PH]
   }
 
   const isOnCat = (px: number, py: number): boolean => {
-    const { g } = frameOf(shown, surface.isMotionReduced)
-    const cx = Math.floor((px - shown.x) / PW)
-    const cy = Math.floor((py - (rows() - CH * PH - shown.lift)) / PH)
-    for (let y = cy - 3; y <= cy + 3; y++) {
-      for (let x = cx - 3; x <= cx + 3; x++) {
+    const { g, res, dx, h } = frameOf(shown, surface.isMotionReduced)
+    const cx = Math.floor((px - shown.x - dx * PW) / (PW / res))
+    const cy = Math.floor((py - (rows() - h * PH - shown.lift)) / (PH / res))
+    // Grid pixels are looked up by whole index, so a fractional res rounds.
+    const reach = Math.ceil(3 * res)
+    for (let y = cy - reach; y <= cy + reach; y++) {
+      for (let x = cx - reach; x <= cx + reach; x++) {
         if (at(g, x, y)) return true
       }
     }
@@ -2304,6 +2722,8 @@ function start(surface: ClientSurface<View>) {
       if (!surface.isMotionReduced) press = { x: px, y: py }
       return
     }
+    // Dragged, this picks it up; let go where it is, a click.
+    grab = { x: px, y: py }
     clicks++
     clickWait = CLICK_WAIT
     if (clicks >= 3) {
@@ -2322,14 +2742,32 @@ function start(surface: ClientSurface<View>) {
       pointerX = null
       lastPx = null
       press = null
+      grab = null
+      readyT = 0
       endLaser()
+      dropCarry()
+      keepTall()
       return
     }
     const px = e.fine?.x ?? e.x + 0.5
     const py = e.fine?.y ?? e.y + 0.5
     pointerX = px
+    // Over the cat, the region gets ready to carry it.
+    if (!carry && faceT < 0 && (e.type === 'move' || e.type === 'enter') && isOnCat(px, py)) {
+      readyT = READY_TICKS
+      if (!isCarryTall) keepTall()
+    }
     if (e.type === 'down') onDown(px, py)
-    if (e.type === 'move') {
+    if (e.type === 'move' && carry) {
+      moveCarried(px, py)
+      return push()
+    }
+    if (e.type === 'move' && grab && faceT < 0) {
+      if (Math.abs(px - grab.x) >= CARRY_X || Math.abs(py - grab.y) >= CARRY_Y) {
+        startCarry(px, py)
+        return push()
+      }
+    } else if (e.type === 'move') {
       if (press && (Math.abs(px - press.x) >= DRAG_X || Math.abs(py - press.y) >= DRAG_Y)) {
         press = null
         if (faceT < 0) startLaser(px, py)
@@ -2344,7 +2782,9 @@ function start(surface: ClientSurface<View>) {
     if (e.type === 'up') {
       if (press && faceT < 0) throwBall(press.x, press.y)
       press = null
+      grab = null
       endLaser()
+      dropCarry()
     }
     const [ex, ey] = eyeCell()
     const isFace = frameOf(shown, surface.isMotionReduced).isFace
@@ -2379,14 +2819,17 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
 
   const { Box } = surface.elements
   const v = surface.state ?? INITIAL_VIEW
-  const rows = surface.rows || REGION_ROWS
-  const { g, isFace } = frameOf(v, surface.isMotionReduced)
+  const { g, isFace, dx } = frameOf(v, surface.isMotionReduced)
 
-  const cell = (r: Rect, left: number, top: number, pw: number, ph: number) => (
+  // Everything is placed up from the region's bottom edge, which stays put as
+  // the region grows or shrinks: placed from the top, a frame drawn with the
+  // old height showed the cat rows off for a moment, a ghost above it.
+  // base: where the grid's bottom is, rows above the edge; n: the grid's rows.
+  const cell = (r: Rect, left: number, base: number, n: number, pw: number, ph: number) => (
     <Box
       position="absolute"
       left={round(left + r.x * pw)}
-      top={round(top + r.y * ph)}
+      bottom={round(base + (n - r.y - r.h) * ph)}
       width={round(r.w * pw + 0.02)}
       height={round(r.h * ph + 0.02)}
       backgroundColor={COLORS[r.c]}
@@ -2395,23 +2838,25 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
 
   if (isFace) {
     const left = clamp(v.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
-    const top = rows - FH * FPH
-    return <Box width={surface.columns} height={rows}>{rects(g).map(r => cell(r, left, top, FPW, FPH))}</Box>
+    return (
+      <Box width="100%" height="100%">
+        {rects(g).map(r => cell(r, left, 0, FH, FPW, FPH))}
+      </Box>
+    )
   }
 
-  const top = rows - CH * PH - (v.lift ?? 0)
   const ball = v.ball
   const dot = v.dot ?? null
   const fly = v.fly ?? null
   return (
-    <Box width={surface.columns} height={rows} backgroundColor={CATCHER}>
-      {(v.dust ?? []).flatMap(d => rects(dustFrame(d.s)).map(r => cell(r, d.x, rows - DH * PH - d.y, PW, PH)))}
-      {rects(g).map(r => cell(r, v.x, top, PW, PH))}
-      {ball && rects(ballFrame(ball.spin)).map(r => cell(r, ball.x, rows - BALL * PH - ball.y, PW, PH))}
-      {(v.hearts ?? []).flatMap(h => rects(heartFrame(h.s)).map(r => cell(r, h.x, rows - HH * PH - h.y, PW, PH)))}
-      {dot && rects(dotFrame(dot.glow)).map(r => cell(r, dot.x, rows - DOT * PH - dot.y, PW, PH))}
-      {fly && rects(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, rows - FLY_H * PH - fly.y, PW, PH))}
-      {(v.stars ?? []).flatMap(st => rects(starFrame(st.s)).map(r => cell(r, st.x, rows - STAR * PH - st.y, PW, PH)))}
+    <Box width="100%" height="100%" backgroundColor={CATCHER}>
+      {(v.dust ?? []).flatMap(d => rects(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH)))}
+      {rects(g).map(r => cell(r, v.x + dx * PW, v.lift ?? 0, g.length, PW / RES, PH / RES))}
+      {ball && rects(ballFrame(ball.spin)).map(r => cell(r, ball.x, ball.y, BALL, PW, PH))}
+      {(v.hearts ?? []).flatMap(h => rects(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH)))}
+      {dot && rects(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH))}
+      {fly && rects(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH))}
+      {(v.stars ?? []).flatMap(st => rects(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH)))}
     </Box>
   )
 }

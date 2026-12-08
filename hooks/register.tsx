@@ -10,16 +10,21 @@ const REGION_ROWS = 3
 const FACE_ROWS = 7
 // Hearts rising over the head while the cat is petted.
 const TALL_ROWS = 4
+// Carried by the scruff, and falling once let go.
+const CARRY_ROWS = 7
 const FACE_LIMIT_MS = 11_000
 // The cat repeats { tall: true } while it needs the room; past this with no
 // word, the region goes back down on its own.
 const TALL_LIMIT_MS = 6_000
+// Likewise { carry: true }.
+const CARRY_LIMIT_MS = 6_000
 const LONG_TURN_MS = 10_000
 
 const busy = atom({ plugin: 'prompt-cat', key: 'busy' } as const, false)
 const done = atom({ plugin: 'prompt-cat', key: 'done' } as const, 0)
 const face = atom({ plugin: 'prompt-cat', key: 'face' } as const, false)
 const tall = atom({ plugin: 'prompt-cat', key: 'tall' } as const, false)
+const carry = atom({ plugin: 'prompt-cat', key: 'carry' } as const, false)
 const typing = atom({ plugin: 'prompt-cat', key: 'typing' } as const, 0)
 const oops = atom({ plugin: 'prompt-cat', key: 'oops' } as const, 0)
 const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
@@ -33,19 +38,21 @@ const TEST_COMMAND =
 
 const isCatMessage = (data: unknown): data is CatMessage => {
   if (typeof data !== 'object' || data === null) return false
-  const d = data as { face?: unknown; tall?: unknown }
-  return typeof d.face === 'boolean' || typeof d.tall === 'boolean'
+  const d = data as { face?: unknown; tall?: unknown; carry?: unknown }
+  return typeof d.face === 'boolean' || typeof d.tall === 'boolean' || typeof d.carry === 'boolean'
 }
 
 export const register: Register = on => {
   // Each { tall: true } replaces the last one's deadline.
   let tallGen = 0
+  let carryGen = 0
 
   // A reload lands as a turn ends: start from a quiet, short region.
   on('session.start', async ($, e, next) => {
     await update($, busy, () => false)
     await update($, face, () => false)
     await update($, tall, () => false)
+    await update($, carry, () => false)
     await update($, typing, () => 0)
     return next(e)
   })
@@ -95,6 +102,17 @@ export const register: Register = on => {
       if (isUp) $.clock.after(FACE_LIMIT_MS, () => void update($, face, () => false))
       return {}
     }
+    if ('carry' in e.data) {
+      const isCarried = e.data.carry
+      const gen = ++carryGen
+      await update($, carry, () => isCarried)
+      if (isCarried) {
+        $.clock.after(CARRY_LIMIT_MS, () => {
+          if (gen === carryGen) void update($, carry, () => false)
+        })
+      }
+      return {}
+    }
     const isTall = e.data.tall
     const gen = ++tallGen
     await update($, tall, () => isTall)
@@ -115,6 +133,7 @@ export const register: Register = on => {
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
     const isFaceUp = await read($, face)
     const isTall = await read($, tall)
+    const isCarried = await read($, carry)
     const props = {
       busy: await read($, busy),
       done: await read($, done),
@@ -124,7 +143,7 @@ export const register: Register = on => {
       pass: await read($, pass),
       fail: await read($, fail),
     }
-    const height = isFaceUp ? FACE_ROWS : isTall ? TALL_ROWS : REGION_ROWS
+    const height = isFaceUp ? FACE_ROWS : isCarried ? CARRY_ROWS : isTall ? TALL_ROWS : REGION_ROWS
 
     return (
       <Box width={0}>
