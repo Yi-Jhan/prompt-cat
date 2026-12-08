@@ -176,10 +176,28 @@ function triangle(g: Grid, a: Point, b: Point, c: Point, code: Code) {
   )
 }
 
-// A leg or paw in front of black: a light seam where it crosses the body,
-// then the limb itself.
-function limb(g: Grid, a: Point, b: Point, r: number) {
-  capsule(g, a, b, r + 0.9, 'L', 'B')
+// How much of a limb, from its root, gets no seam: the limb grows out of the
+// body there, with no line closing it off.
+const LIMB_OPEN = 0.5
+
+// A leg or paw in front of black: a light seam where it crosses black away
+// from its root (a, the end on the body), then the limb itself.
+// open: the part of the limb from a, 0..1, left without a seam.
+function limb(g: Grid, a: Point, b: Point, r: number, open = LIMB_OPEN) {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const len2 = dx * dx + dy * dy
+  const R = r + 0.9
+  paint(
+    g,
+    [Math.min(a[0], b[0]) - R, Math.min(a[1], b[1]) - R, Math.max(a[0], b[0]) + R, Math.max(a[1], b[1]) + R],
+    (px, py) => {
+      const t = len2 === 0 ? 1 : ((px - a[0]) * dx + (py - a[1]) * dy) / len2
+      return t >= open && segmentDistance(px, py, a, b) <= R
+    },
+    'L',
+    'B',
+  )
   capsule(g, a, b, r, 'B')
 }
 
@@ -240,6 +258,8 @@ type HeadSpec = {
   isBack?: boolean
   /** The whole head tipped over about its centre (radians, clockwise). */
   tilt?: number
+  /** Side on, facing the sprite's right: one eye, a muzzle; turn is unused. */
+  isProfile?: boolean
 }
 
 // Turns a point about (cx, cy) by angle (radians, clockwise on screen).
@@ -308,7 +328,37 @@ const EAR_INNER = 0.55
 // How far a startled ear turns out (radians): about 60°.
 const EAR_FLAT_ANGLE = Math.PI / 3
 
+// The head side on, facing the sprite's right: the far ear peeking out ahead
+// of the near one, a round skull with a short muzzle, one eye, the nose at
+// the muzzle's tip.
+function profileHead(g: Grid, h: HeadSpec) {
+  const { cx, cy, s } = h
+  const tilt = h.tilt ?? 0
+  const at = (dx: number, dy: number): Point => turnAbout([cx + dx * s, cy + dy * s], cx, cy, tilt)
+  triangle(g, at(-1, -8.5), at(4.5, -7.2), at(2.2, -14.6), 'B')
+  const ear: [Point, Point, Point] = [at(-7, -5), at(1.5, -8.6), at(-2.8, -16.2)]
+  triangle(g, ...ear, 'B')
+  const [a, b, c] = ear
+  const mx = (a[0] + b[0] + c[0]) / 3
+  const my = (a[1] + b[1] + c[1]) / 3
+  const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
+  triangle(g, inner(a), inner(b), inner(c), 'E')
+  const [qx, qy] = at(8.4, 3.4)
+  if (h.isSeamed) {
+    tiltedEllipse(g, cx, cy, 10 * s + 0.9, 9 * s + 0.9, tilt, 'L', 'B')
+    tiltedEllipse(g, qx, qy, 4.8 * s + 0.9, 3.7 * s + 0.9, tilt, 'L', 'B')
+  }
+  tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
+  tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
+  const es = s * EYE_SCALE
+  const [ex, ey] = at(5.3, 0)
+  eye(g, ex, ey, 4.3 * es * 0.7, 4.6 * es, h)
+  const [nx, ny] = at(11.6, 2.2)
+  ellipse(g, nx, ny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
+}
+
 function head(g: Grid, h: HeadSpec) {
+  if (h.isProfile) return profileHead(g, h)
   const { cx, cy, s } = h
   const up = h.isFlipped ? -1 : 1
   const shift = h.turn * 2.8 * s
@@ -729,18 +779,22 @@ function pin({ g, v, ox }: PoseArgs): Point {
   return [hx, hy]
 }
 
+// The bow: rump high on straight hind legs, the back sloping down to a chest
+// near the ground, fore legs flat out in front, the head low over them in
+// profile, chin tucked, eyes shut.
 function stretch({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
-  path(g, [[10, 18], [8.5, 11], [11.5, 5.5], [17 + p, 3], [20.5 + p, 5]], 1.7, 'B')
-  capsule(g, [17, 27], [17, 39.2], 2, 'B')
-  capsule(g, [29, 36], [45, 39.2], 1.8, 'B')
-  ellipse(g, 14, 22, 7.5, 7, 'B')
-  capsule(g, [14, 23], [32, 30.5], 6, 'B')
-  limb(g, [11.5, 26], [11.5, 39.2], 2)
-  const hx = 35.5
-  const hy = 28.5
-  head(g, { cx: hx, cy: hy, s: 0.9, turn: 0.25, eyes: v.eyes, ox, oy: v.oy, isSeamed: true })
-  limb(g, [31, 34.5], [47.5, 38.2], 1.8)
+  path(g, [[8, 12], [5.5, 6.5], [8, 2.4], [12.5 + p, 1.8], [16 + p, 3.8]], 1.7, 'B')
+  capsule(g, [14, 21], [15.5, 39.2], 2, 'B')
+  capsule(g, [26, 36.8], [48, 39], 1.8, 'B')
+  ellipse(g, 10.5, 16.5, 7.2, 6.8, 'B')
+  capsule(g, [11.5, 18], [27, 31], 5.3, 'B')
+  ellipse(g, 27.5, 32.8, 5.8, 4.8, 'B')
+  limb(g, [9.5, 21], [10.5, 39.2], 2)
+  const hx = 34.5
+  const hy = 28.2
+  head(g, { cx: hx, cy: hy, s: 0.85, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true })
+  limb(g, [27, 36], [51.5, 38.5], 1.8)
   return [hx, hy]
 }
 
