@@ -29,6 +29,26 @@ const typing = atom({ plugin: 'prompt-cat', key: 'typing' } as const, 0)
 const oops = atom({ plugin: 'prompt-cat', key: 'oops' } as const, 0)
 const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
 const fail = atom({ plugin: 'prompt-cat', key: 'fail' } as const, 0)
+const snow = atom({ plugin: 'prompt-cat', key: 'snow' } as const, false)
+const terrain = atom({ plugin: 'prompt-cat', key: 'terrain' } as const, 0)
+
+// The months it snows: December to February.
+const SNOW_MONTHS = new Set([12, 1, 2])
+const DAY_MS = 86_400_000
+// How many snow fields there are to draw from.
+const TERRAINS = 2_000_000_000
+
+// The month (1 to 12, UTC) of a time in milliseconds since the epoch, by
+// arithmetic on the day count: the proleptic Gregorian calendar.
+const monthOf =(ms: number): number => {
+  const z = Math.floor(ms / DAY_MS) + 719468
+  const era = Math.floor(z / 146097)
+  const doe = z - era * 146097
+  const yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365)
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100))
+  const mp = Math.floor((5 * doy + 2) / 153)
+  return mp < 10 ? mp + 3 : mp - 9
+}
 
 // Tools that change things: the cat types at its laptop while they run.
 const TYPING_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash'])
@@ -54,6 +74,11 @@ export const register: Register = on => {
     await update($, tall, () => false)
     await update($, carry, () => false)
     await update($, typing, () => 0)
+    const now = await $.clock.now()
+    const isWinter = SNOW_MONTHS.has(monthOf(now))
+    await update($, snow, () => isWinter)
+    // A new conversation gets a snow field of its own; a reload keeps it.
+    await update($, terrain, seed => seed || 1 + (Math.floor(now) % TERRAINS))
     return next(e)
   })
 
@@ -142,6 +167,8 @@ export const register: Register = on => {
       oops: await read($, oops),
       pass: await read($, pass),
       fail: await read($, fail),
+      snow: await read($, snow),
+      terrain: await read($, terrain),
     }
     const height = isFaceUp ? FACE_ROWS : isCarried ? CARRY_ROWS : isTall ? TALL_ROWS : REGION_ROWS
 
