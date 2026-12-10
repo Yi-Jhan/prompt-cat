@@ -4,7 +4,7 @@ import type { ClientPointerType } from 'claude-code'
 import type { CatMessage } from '../types'
 import type { View } from '../hooks/frame'
 import { CAP_STAGES } from '../hooks/frame'
-import { CAP_AT, MAX_PRINTS, PRINT_EDGE, PRINT_FILL, PRINT_THIN, STRIDE, createCat } from '../hooks/sim'
+import { CAP_AT, CAP_HOLD, MAX_PRINTS, PRINT_EDGE, PRINT_FILL, PRINT_THIN, SHED_FLING, SHED_TICKS, STRIDE, createCat } from '../hooks/sim'
 import type { Pose } from '../hooks/sim'
 import { CAT_DEFAULTS } from '../hooks/props'
 import type { CatProps } from '../hooks/props'
@@ -432,3 +432,112 @@ test('snow on its head stays through a walk and is off at a gallop; the cat is t
   expect(c.view().cap).toBe(0)
   expect(c.view().clumps.length).toBeGreaterThan(0)
 })
+
+// Claude at work, nobody playing with it: the cat sits long enough to be
+// snowed under.
+const snowedUnder = () => {
+  const c = aCat()
+  c.setProps({ snow: true, busy: true })
+  return c
+}
+
+test('snowed under, it shakes the heap off its head: on for the first shakes, then flung out to both sides', () => {
+  const c = snowedUnder()
+  // Tick by tick, the pose and how it was drawn: views come only as it changes.
+  const ticks: { pose: Pose; v: View }[] = []
+  const step = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      c.cat.tick()
+      ticks.push({ pose: c.cat.pose(), v: c.view() })
+    }
+  }
+  while (ticks.length < 6_000 && c.cat.pose() !== 'shed') step(1)
+  const at = ticks.length - 1
+  expect(ticks[at]!.pose).toBe('shed')
+  // It had the heap on a while first, to be seen with it.
+  expect(ticks.slice(at - CAP_HOLD + 2, at).every(t => t.v.cap === CAP_STAGES)).toBe(true)
+  expect(ticks[at - 1]!.pose).toBe('sit')
+  const still = ticks[at - 1]!.v.x
+
+  step(SHED_TICKS + CAP_AT[0] + 20)
+  const shake = ticks.slice(at, at + SHED_TICKS).map(t => t.v)
+  expect(ticks.slice(at, at + SHED_TICKS).every(t => t.pose === 'shed')).toBe(true)
+  expect(ticks[at + SHED_TICKS]!.pose).toBe('sit')
+  // Sitting where it is, eyes shut: the head goes one way and the other, the
+  // body a little against it.
+  expect(shake.every(v => v.kind === 'sit' && Math.abs(v.x - still) < 0.5)).toBe(true)
+  expect(shake[0]!.eyes).toBe('blink')
+  expect(Math.sign(shake[0]!.headDx)).toBe(-Math.sign(shake[1]!.headDx))
+  expect(shake[0]!.headDx).not.toBe(0)
+  // The heap is on for the first shakes, then off all at once: more clumps
+  // than it drops, its fur on end as they fly.
+  const off = shake.findIndex(v => v.clumps.length > 0)
+  expect(off).toBe(SHED_FLING)
+  expect(shake.slice(0, off).every(v => v.cap === CAP_STAGES && !v.isPuffed)).toBe(true)
+  expect(shake.slice(off).every(v => v.cap === 0)).toBe(true)
+  expect(shake[off]!.clumps.length).toBe(CAP_STAGES + 3)
+  expect(shake[off]!.isPuffed).toBe(true)
+  // A pleased squint after, and it sits as it sat.
+  expect(shake[SHED_TICKS - 1]!.eyes).toBe('happy')
+  expect(ticks[at + SHED_TICKS]!.v.x).toBe(still)
+
+  // Out to both sides, and up before they fall: the middle ones highest.
+  const xs = (v: View) => v.clumps.map(k => k.x)
+  const ys = (v: View) => v.clumps.map(k => k.y)
+  const first = shake[off]!
+  const later = shake[off + 4]!
+  expect(Math.min(...xs(later))).toBeLessThan(Math.min(...xs(first)) - 0.5)
+  expect(Math.max(...xs(later))).toBeGreaterThan(Math.max(...xs(first)) + 0.5)
+  expect(Math.max(...ys(shake[off + 1]!))).toBeGreaterThan(Math.max(...ys(first)))
+  expect(ys(later)[2]!).toBeGreaterThan(ys(later)[0]!)
+  expect(c.view().clumps).toEqual([])
+  // Bare-headed, it gathers again.
+  expect(ticks.slice(at + SHED_TICKS).some(t => t.v.cap === 1)).toBe(true)
+})
+
+test('the shake takes none of its time: it does next what a cat in no snow does, when that one does', () => {
+  const c = snowedUnder()
+  const dry = aCat()
+  dry.setProps({ busy: true })
+  let shakes = 0
+  let wasShed = false
+  for (let i = 0; i < 12_000; i++) {
+    c.cat.tick()
+    dry.cat.tick()
+    const pose = c.cat.pose()
+    if (pose === 'shed' && !wasShed) shakes++
+    wasShed = pose === 'shed'
+    if ((pose === 'shed' ? 'sit' : pose) !== dry.cat.pose()) throw new Error(`tick ${i}: ${pose}, and ${dry.cat.pose()} in no snow`)
+  }
+  expect(shakes).toBeGreaterThan(0)
+  expect(c.view().x).toBe(dry.view().x)
+})
+
+test('asleep it sleeps on under the heap, and at the laptop it types on: it shakes once it is done typing', () => {
+  const asleep = aCat()
+  asleep.setProps({ snow: true })
+  expect(until(asleep, 'sleep')).toBe(true)
+  expect(asleep.run(CAP_AT[2] + CAP_HOLD + 300)).toEqual(['sleep'])
+  expect(asleep.view().cap).toBe(CAP_STAGES)
+
+  const c = snowedUnder()
+  c.setProps({ typing: true })
+  expect(until(c, 'type')).toBe(true)
+  expect(c.run(CAP_AT[2] + CAP_HOLD + 300)).toEqual(['type'])
+  expect(c.view().cap).toBe(CAP_STAGES)
+  c.setProps({ typing: false })
+  expect(c.run(100).slice(0, 4)).toEqual(['type', 'sit', 'shed', 'sit'])
+  expect(c.view().cap).toBeLessThan(CAP_STAGES)
+})
+
+for (const [sky, props] of [
+  ['under a clear winter sky', { snow: true, thaw: true }],
+  ['in the rain', { rain: true }],
+  ['out of winter', {}],
+] as const) {
+  test(`${sky} there is nothing to shake off`, () => {
+    const c = aCat()
+    c.setProps({ ...props, busy: true })
+    expect(c.run(6_000)).not.toContain('shed')
+  })
+}

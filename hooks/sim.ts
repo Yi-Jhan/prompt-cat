@@ -75,6 +75,8 @@ export type Pose =
   | 'drop'
   | 'land'
   | 'shake'
+  // Snowed under: it shakes the heap off its head.
+  | 'shed'
 
 /**
  * A pose's rules, its tick and its drawing: one entry each in POSES, so a new
@@ -344,6 +346,16 @@ const BEARS_SNOW: ReadonlySet<Kind> = new Set(['sit', 'side', 'sleep', 'yarn', '
 // Off its head it falls in clumps (rows a tick, a tick), gone at the field.
 export const CLUMP_FALL = 0.04
 export const CLUMP_GONE = 0.3
+// Heaped as high as it gets for this long (ticks), awake and sitting with
+// time on its hands, it shakes the heap off itself: as it shakes its fur out
+// after a fall, the snow still on for the first shakes, then flung off to
+// both sides in a fan (columns a tick at the outermost; up, rows a tick,
+// half of it at the outermost and five halves in the middle).
+export const CAP_HOLD = 120
+export const SHED_TICKS = SHAKE_TICKS
+export const SHED_FLING = 2
+export const FLING_OUT = 0.3
+export const FLING_UP = 0.1
 export const TAIL_SEQ = [0, 1, 1, 0, -1, -1]
 export const BOB = [0, 1, 1, 0, 0, -1, -1, 0]
 
@@ -614,7 +626,8 @@ export function createCat(env: CatEnv): Cat {
 
   // Off its head, all of it: clumps fall from where the head is now, more
   // the more had gathered, spread across it and thrown a little apart.
-  const dropCap = () => {
+  // Flung, shaken off: more of them, out to both sides and up before they fall.
+  const dropCap = (isFlung = false) => {
     const stage = capStage()
     capT = 0
     if (stage === 0) return
@@ -622,11 +635,19 @@ export function createCat(env: CatEnv): Cat {
     const [ex, ey] = f.eye
     const x = shown.x + (f.dx + ex) * PW
     const y = (f.h - (ey - 9)) * PH + shown.lift
-    for (let i = 0; i <= stage; i++) {
-      const out = i / stage - 0.5
-      clumps.push({ x: x + out * 1.1, y, vx: out * 0.14, vy: -0.02 * (1 - Math.abs(out)), size: i % 2 === 0 ? 2 : 1 })
+    const last = isFlung ? stage + 2 : stage
+    for (let i = 0; i <= last; i++) {
+      // From one side of the head to the other: -0.5 to 0.5.
+      const out = i / last - 0.5
+      const vx = out * (isFlung ? 2 * FLING_OUT : 0.14)
+      // A fan: the middle ones thrown highest, the outer ones furthest.
+      const vy = isFlung ? -FLING_UP * (2.5 - 4 * Math.abs(out)) : -0.02 * (1 - Math.abs(out))
+      clumps.push({ x: x + out * 1.1, y, vx, vy, size: i % 2 === 0 ? 2 : 1 })
     }
   }
+
+  // Heaped as high as it gets, and has been a while.
+  const isSnowedUnder = () => capT >= CAP_AT[CAP_STAGES - 1]! + CAP_HOLD
 
   const stepClumps = () => {
     if (clumps.length === 0) return
@@ -635,7 +656,8 @@ export function createCat(env: CatEnv): Cat {
       c.x += c.vx
       c.y -= c.vy
     }
-    clumps = clumps.filter(c => c.y > CLUMP_GONE)
+    // Gone at the field, and at the region's sides.
+    clumps = clumps.filter(c => c.y > CLUMP_GONE && c.x >= PW && c.x <= env.size().columns - PW)
   }
 
   // The snow on its head, by how it was last drawn: gathering, or off.
@@ -643,7 +665,7 @@ export function createCat(env: CatEnv): Cat {
     stepClumps()
     if (!isSnowing()) capT = 0
     else if (!bearsSnow(shown)) dropCap()
-    else if (capT < CAP_AT[CAP_STAGES - 1]!) capT++
+    else if (!isSnowedUnder()) capT++
   }
 
   const view = (): View => {
@@ -1558,12 +1580,24 @@ export function createCat(env: CatEnv): Cat {
     return { ...v, kind: isBowing ? 'stretch' : 'side', turn: 0.3 }
   }
 
+  // A shake, at a tick of it: the body swaying one way and the head the
+  // other, the tail lashing, eyes shut; its fur on end, where it is.
+  const shakeView = (v: View, t: number, isPuffed: boolean): View => {
+    const way = t % 2 === 0 ? 1 : -1
+    return { ...v, x: round(v.x + way * SHAKE_SWAY), headDx: -way * SHAKE_HEAD, tail: way * 2, eyes: 'blink', isPuffed }
+  }
+
   const POSES: Record<Pose, PoseRules> = {
     sit: {
       work: 'type-over',
       step: () => {
         if (!env.props().busy && sim.quiet >= SLEEP_TICKS) begin('sleep', 0)
         else if (--sim.idle <= 0) next()
+        // Snowed under, it shakes it off, where the shake is over before it
+        // would do anything else or fall asleep: it is no later for it.
+        else if (isSnowedUnder() && sim.idle > SHED_TICKS && (env.props().busy || sim.quiet + SHED_TICKS + 1 < SLEEP_TICKS)) {
+          begin('shed', SHED_TICKS)
+        }
       },
     },
     lick: {
@@ -1801,16 +1835,23 @@ export function createCat(env: CatEnv): Cat {
       view: v => {
         const t = sim.t
         if (t >= SHAKE_FUR_TICKS) return { ...v, eyes: 'happy' }
-        // Fur on end, the body swaying one way and the head the other.
-        const way = t % 2 === 0 ? 1 : -1
-        return {
-          ...v,
-          x: round(v.x + way * SHAKE_SWAY),
-          headDx: -way * SHAKE_HEAD,
-          tail: way * 2,
-          eyes: 'blink',
-          isPuffed: t < SHAKE_FUR_TICKS - 1,
-        }
+        return shakeView(v, t, t < SHAKE_FUR_TICKS - 1)
+      },
+    },
+    shed: {
+      work: 'react',
+      // Its wait for what it does next runs on as it shakes, as if it sat.
+      step: () => {
+        sim.idle--
+        if (sim.t === SHED_FLING) dropCap(true)
+        if (sim.t >= sim.dur) begin('sit', 0)
+      },
+      // The first shakes with the snow still on; as it flies off, fur on
+      // end; then a pleased squint.
+      view: v => {
+        const t = sim.t
+        if (t >= SHAKE_FUR_TICKS) return { ...v, eyes: 'happy' }
+        return shakeView(v, t, t >= SHED_FLING && t < SHAKE_FUR_TICKS - 1)
       },
     },
   }
