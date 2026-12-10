@@ -55,16 +55,24 @@ const SNOW_MIN = 3
 const SNOW_MAX = 8
 // How far the cat's feet sink into it.
 const SNOW_SINK = 1
-// The field is drawn this many times finer than a sprite pixel, so its
-// slopes rise by less than a screen pixel at a step and read as curves.
-const SNOW_FINE = 2
+// Field pixels per sprite pixel. One: each step up is half white, which
+// smooths the slopes, and finer would make the tree too large to draw (the
+// engine unmounts a Client whose tree serializes past 100,000 characters).
+const SNOW_FINE = 1
 // The white along its top, in sprite pixels.
 const SNOW_CREST = 1
-// Flakes fall through this many rows, the tallest the region gets, so one is
-// already on its way down wherever the region grows into.
+// Flakes fall through this many rows, the tallest the region gets. Only the
+// region's usual rows show them, so the snow does not reach higher while the
+// region grows (for the pointer over the cat, ready to pick it up).
 const SNOW_FALL = 7.5
 // Columns of the region to each flake.
 const SNOW_SPREAD = 1.7
+// The region runs a little past the message box on each side, about two
+// columns, and the box's corners round off over the next one or two: the
+// field stops this many columns in, clear of the corners, and over the next
+// ones its banks slope down to nothing.
+const SNOW_EDGE = 3.5
+const SNOW_TAPER = 3
 
 type Code =
   | 'B'
@@ -88,6 +96,7 @@ type Code =
   | 'A'
   | 'I'
   | 'J'
+  | 'U'
 type Grid = (Code | null)[][]
 type Point = readonly [number, number]
 
@@ -123,6 +132,9 @@ const COLORS: Record<Code, string> = {
   // shade in its drifts and on far flakes, and near flakes.
   A: '#d3dfee',
   I: '#a9bcd6',
+  // The field's top edge where a pixel is only half snow, so its slopes
+  // read smooth instead of stepped.
+  U: 'rgba(255, 255, 255, 0.55)',
   J: '#c6d5e9',
 }
 
@@ -1008,16 +1020,98 @@ const POSES: Record<Kind, (a: PoseArgs) => Point> = {
  * where the frame's left edge is against the standard frame's, h its height,
  * both in sprite pixels.
  */
-type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number }
+type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; paint?: Paint }
+
+// Anti-aliasing: the cat is drawn SS times finer still, then each SS×SS
+// block becomes one grid pixel, its colour the blend of what is in it and
+// its opacity how much of it is filled. Edges come out smooth on a screen
+// whose pixels the grid already matches.
+const SS = 2
+type Paint = (string | null)[][]
+// Each grid pixel takes the colour of what fills most of it, at the opacity
+// of how much is filled: the few colours that gives keep the tree small, as
+// runs of one colour merge into one box.
+function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint } {
+  const g = grid(w, h)
+  const paint: Paint = Array.from({ length: h }, () => Array<string | null>(w).fill(null))
+  const full = SS * SS
+  const counts = new Map<Code, number>()
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      counts.clear()
+      let n = 0
+      for (let sy = 0; sy < SS; sy++) {
+        const row = fine[y * SS + sy]
+        if (!row) continue
+        for (let sx = 0; sx < SS; sx++) {
+          const c = row[x * SS + sx]
+          if (!c) continue
+          n++
+          counts.set(c, (counts.get(c) ?? 0) + 1)
+        }
+      }
+      if (n === 0) continue
+      let top: Code | null = null
+      let topN = 0
+      for (const [c, k] of counts) {
+        if (k > topN) {
+          top = c
+          topN = k
+        }
+      }
+      if (!top) continue
+      // The plain grid, for hit tests: what fills over half of it.
+      if (n * 2 > full) g[y]![x] = top
+      paint[y]![x] = n === full ? COLORS[top] : COLORS[top] + ALPHA[n]!
+    }
+  }
+  return { g, paint }
+}
+// Two hex digits of opacity for 0 to 4 quarters filled.
+const ALPHA = ['00', '40', '80', 'bf', 'ff']
+
+type PaintRect = { x: number; y: number; w: number; h: number; c: string }
+let paintedFrom: Paint | null = null
+let paintedRects: PaintRect[] = []
+function paintRects(p: Paint): PaintRect[] {
+  if (p === paintedFrom) return paintedRects
+  paintedFrom = p
+  const open = new Map<string, PaintRect>()
+  const out: PaintRect[] = []
+  p.forEach((row, y) => {
+    let x = 0
+    while (x < row.length) {
+      const c = row[x]
+      if (!c) {
+        x++
+        continue
+      }
+      let end = x
+      while (end + 1 < row.length && row[end + 1] === c) end++
+      const key = `${x},${end},${c}`
+      const prev = open.get(key)
+      if (prev && prev.y + prev.h === y) prev.h++
+      else {
+        const r = { x, y, w: end - x + 1, h: 1, c }
+        open.set(key, r)
+        out.push(r)
+      }
+      x = end + 1
+    }
+  })
+  paintedRects = out
+  return out
+}
 
 function compose(v: View): Frame {
   const isHanging = v.kind === 'hang' || v.kind === 'fall'
   const w = isHanging ? HANG_W : CW
   const h = isHanging ? HANG_H : CH
-  let g = grid(w * RES, h * RES)
+  const K = RES * SS
+  let g = grid(w * K, h * K)
   // Mirroring flips the pupils, so a left-facing frame gets them pre-flipped.
   const pose = (): Point => {
-    scale = RES
+    scale = K
     try {
       return POSES[v.kind]({ g, v, ox: v.ox * v.facing })
     } finally {
@@ -1025,17 +1119,18 @@ function compose(v: View): Frame {
     }
   }
   let [ex, ey] = pose()
-  if (v.isPuffed) puff(g, RES)
+  if (v.isPuffed) puff(g, K)
   if (v.sink > 0) {
-    g = [...grid(w * RES, Math.round(Math.min(h, v.sink) * RES)), ...g].slice(0, h * RES)
+    g = [...grid(w * K, Math.round(Math.min(h, v.sink) * K)), ...g].slice(0, h * K)
     ey += v.sink
   }
   if (v.facing === -1) {
     for (const row of g) row.reverse()
     ex = w - ex
   }
-  rim(g, Math.round(RES))
-  return { g, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
+  rim(g, Math.round(RES) * SS)
+  const out = downsample(g, w * RES, h * RES)
+  return { g: out.g, paint: out.paint, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
 }
 
 // The easter egg, in ticks: the cat ducks behind the prompt, two paws grip
@@ -1195,18 +1290,41 @@ function snowDepth(x: number, seed: number): number {
   return clamp(depth, SNOW_MIN, SNOW_MAX)
 }
 
+// How much of the field stands at a column across a region so many columns
+// wide: none past its ends, rising on a quarter circle over the taper, all of
+// it between.
+function snowBank(column: number, columns: number): number {
+  const e = clamp(Math.min(column - SNOW_EDGE, columns - SNOW_EDGE - column) / SNOW_TAPER, 0, 1)
+  return Math.sqrt(1 - (1 - e) * (1 - e))
+}
+
+// The field's depth in sprite pixels, at a sprite pixel across a region so
+// many columns wide, its ends sloping away.
+function fieldDepth(x: number, seed: number, columns: number): number {
+  return snowDepth(x, seed) * snowBank(x * PW, columns)
+}
+
 // The field over a region so many fine pixels wide, in fine pixels: white
 // along its top. Kept, as it only changes on a resize.
 let fieldKey = ''
 let fieldRects: Rect[] = []
-function snowField(w: number, seed: number): Rect[] {
-  const key = `${w},${seed}`
+function snowField(w: number, seed: number, columns: number): Rect[] {
+  const key = `${w},${seed},${columns}`
   if (key === fieldKey) return fieldRects
   const h = SNOW_MAX * SNOW_FINE
   const g = grid(w, h)
   for (let x = 0; x < w; x++) {
-    const top = h - Math.round(snowDepth((x + 0.5) / SNOW_FINE, seed) * SNOW_FINE)
+    const depth = fieldDepth((x + 0.5) / SNOW_FINE, seed, columns) * SNOW_FINE
+    // Whole pixels of snow, and how much of the one above them is snow too:
+    // that one is drawn part white, by quarters.
+    let full = Math.floor(depth)
+    const part = Math.round((depth - full) * 2)
+    if (part === 2) full++
+    const top = h - full
     for (let y = top; y < h; y++) put(g, x, y, y < top + SNOW_CREST * SNOW_FINE ? 'H' : 'A')
+    // One half-white step between levels: neighbours share it, so it stays
+    // a few long boxes rather than one per column.
+    if (part === 1 && top > 0) put(g, x, top - 1, 'U')
   }
   fieldKey = key
   fieldRects = rects(g)
@@ -1233,8 +1351,9 @@ function snowFlakes(t: number, columns: number, rows: number, seed: number): Fla
     if ((py + size) * PH > rows) continue
     const sway = Math.sin(t * (0.05 + hash(i, 3) * 0.05) + hash(i, 4) * 6.28) * (isNear ? 0.7 : 0.45)
     const px = Math.floor((hash(i, 5 + lap) * columns + sway) / PW)
-    if (px < 0 || (px + size) * PW > columns) continue
-    if (py < snowDepth(px, seed)) continue
+    // Only over the field: none falls past the message box's sides.
+    if (px * PW < SNOW_EDGE || (px + size) * PW > columns - SNOW_EDGE) continue
+    if (py < fieldDepth(px, seed, columns)) continue
     out.push({ x: px * PW, y: py * PH, size })
   }
   return out
@@ -1256,9 +1375,25 @@ function rectsOf(g: Grid): Rect[] {
 let memoKey = ''
 let memo: Frame | null = null
 function frameOf(v: View, isStill: boolean): Frame {
-  const key = JSON.stringify({ ...v, snow: null }) + String(isStill)
+  const key = JSON.stringify({ ...v, snow: null, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
   if (memo && key === memoKey) return memo
   memoKey = key
+  // Frames come round again (tail, blink, walk cycle): keep the recent ones.
+  const kept = frameCache.get(key)
+  if (kept) {
+    frameCache.delete(key)
+    frameCache.set(key, kept)
+    memo = kept
+    return kept
+  }
+  memo = composeFrame(v, isStill)
+  frameCache.set(key, memo)
+  if (frameCache.size > 96) frameCache.delete(frameCache.keys().next().value!)
+  return memo
+}
+const frameCache = new Map<string, Frame>()
+function composeFrame(v: View, isStill: boolean): Frame {
+  let memo: Frame
   if (v.face < 0) {
     memo = compose(v)
     return memo
@@ -3051,7 +3186,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
 
   const { Box } = surface.elements
   const v = surface.state ?? INITIAL_VIEW
-  const { g, isFace, dx } = frameOf(v, surface.isMotionReduced)
+  const { g, isFace, dx, paint } = frameOf(v, surface.isMotionReduced)
 
   // Everything is placed up from the region's bottom edge, which stays put as
   // the region grows or shrinks: placed from the top, a frame drawn with the
@@ -3075,23 +3210,25 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   // The field's pixels, stretched a hair so they end at the region's edge.
   const fieldW = Math.floor((surface.columns / PW) * SNOW_FINE)
   const field = isSnowy
-    ? snowField(fieldW, latest.terrain).map(r =>
+    ? snowField(fieldW, latest.terrain, surface.columns).map(r =>
         cell(r, 0, 0, SNOW_MAX * SNOW_FINE, surface.columns / fieldW, PH / SNOW_FINE),
       )
     : null
+  // Not out to the field's ends, where it is thinner than this.
+  const sunkIn = SNOW_EDGE + SNOW_TAPER * 0.1
   const sunk = isSnowy ? (
     <Box
       position="absolute"
-      left={0}
+      left={round(sunkIn)}
       bottom={0}
-      width={surface.columns}
+      width={round(Math.max(0, surface.columns - 2 * sunkIn))}
       height={round(SNOW_SINK * PH + 0.02)}
       backgroundColor={COLORS.A}
     />
   ) : null
   const flakes =
     isSnowy && snow !== null && snow >= 0
-      ? snowFlakes(snow, surface.columns, surface.rows || REGION_ROWS, latest.terrain)
+      ? snowFlakes(snow, surface.columns, REGION_ROWS, latest.terrain)
       : []
   const flake = (f: Flake) => (
     <Box
@@ -3129,7 +3266,18 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       {field}
       {far}
       {(v.dust ?? []).flatMap(d => rects(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
-      {rectsOf(g).map(r => cell(r, v.x + dx * PW, v.lift ?? 0, g.length, PW / RES, PH / RES))}
+      {paint
+        ? paintRects(paint).map(r => (
+            <Box
+              position="absolute"
+              left={round(v.x + dx * PW + (r.x * PW) / RES)}
+              bottom={round((v.lift ?? 0) + ((g.length - r.y - r.h) * PH) / RES)}
+              width={round((r.w * PW) / RES + 0.02)}
+              height={round((r.h * PH) / RES + 0.02)}
+              backgroundColor={r.c}
+            />
+          ))
+        : rectsOf(g).map(r => cell(r, v.x + dx * PW, v.lift ?? 0, g.length, PW / RES, PH / RES))}
       {sunk}
       {ball && rects(ballFrame(ball.spin)).map(r => cell(r, ball.x, ball.y, BALL, PW, PH))}
       {(v.hearts ?? []).flatMap(h => rects(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH)))}
