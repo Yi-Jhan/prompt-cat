@@ -769,10 +769,11 @@ export function createCat(env: CatEnv): Cat {
 
   // A heart rises from the top of the head, wherever the head is.
   const addHeart = () => {
-    const [ex, ey] = frameOf(shown, env.isMotionReduced()).eye
+    const f = frameOf(shown, env.isMotionReduced())
+    const [ex, ey] = f.eye
     hearts.push({
-      x: shown.x + ex * PW + (rand() - 0.5) * 1.2,
-      y: Math.max(0, (CH - (ey - 9)) * PH),
+      x: shown.x + (f.dx + ex) * PW + (rand() - 0.5) * 1.2,
+      y: Math.max(0, (f.h - (ey - 9)) * PH),
       age: 0,
       phase: rand() * 6,
     })
@@ -1138,8 +1139,9 @@ export function createCat(env: CatEnv): Cat {
 
   // Where a butterfly rests on a sleeping cat: on top of its head.
   const perchSpot = (): Point => {
-    const [ex, ey] = frameOf(shown, env.isMotionReduced()).eye
-    return [shown.x + ex * PW, (CH - (ey - 8)) * PH + (FLY_H * PH) / 2]
+    const f = frameOf(shown, env.isMotionReduced())
+    const [ex, ey] = f.eye
+    return [shown.x + (f.dx + ex) * PW, (f.h - (ey - 8)) * PH + (FLY_H * PH) / 2]
   }
 
   const startBug = () => {

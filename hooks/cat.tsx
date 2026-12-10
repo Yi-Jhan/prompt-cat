@@ -7,7 +7,6 @@ import {
   COLORS,
   DH,
   DOT,
-  FH,
   FLY_H,
   FPH,
   FPW,
@@ -17,7 +16,9 @@ import {
   RES,
   STAR,
   TICK_MS,
+  TREE_BOXES,
   ballRectsAt,
+  boxesWithin,
   dotFrame,
   dustFrame,
   flyFrame,
@@ -58,7 +59,8 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
 
   const { Box } = surface.elements
   const v = surface.state ?? INITIAL_VIEW
-  const { g, isFace, dx, boxes } = frameOf(v, surface.isMotionReduced)
+  const frame = frameOf(v, surface.isMotionReduced)
+  const { g, isFace, dx } = frame
 
   // Everything is placed up from the region's bottom edge, which stays put as
   // the region grows or shrinks: placed from the top, a frame drawn with the
@@ -91,11 +93,25 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     />
   ) : null
 
+  // The frame's boxes, at the best quality that leaves the drawing no more
+  // than `room` of them: each of its pixels pw by ph, its left edge at `left`.
+  const drawn = (room: number, left: number, base: number, pw: number, ph: number) =>
+    boxesWithin(frame, room).map(r => (
+      <Box
+        position="absolute"
+        left={round(left + r.x * pw)}
+        bottom={round(base + (g.length - r.y - r.h) * ph)}
+        width={round(r.w * pw + SEAM)}
+        height={round(r.h * ph + SEAM)}
+        backgroundColor={r.c}
+      />
+    ))
+
   if (isFace) {
     const left = clamp(v.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
     return (
       <Box width="100%" height="100%">
-        {rectsOf(g).map(r => cell(r, left, 0, FH, FPW, FPH))}
+        {drawn(TREE_BOXES - 1, left, 0, FPW, FPH)}
         {sunk}
       </Box>
     )
@@ -106,27 +122,23 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const fly = v.fly ?? null
   // Running over snow kicks up snow.
   const puff = isSnowy ? 'A' : 'D'
+  // What is about the cat, under it and over it: the cat is drawn with the
+  // boxes these leave it.
+  const under = (v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))
+  const over = [
+    ...(ball ? ballRectsAt(ball.spin).map(r => cell(r, ball.x, ball.y, BALL, PW, PH)) : []),
+    ...(v.hearts ?? []).flatMap(h => rectsOf(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH))),
+    ...(dot ? rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH)) : []),
+    ...(fly ? rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH)) : []),
+    ...(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH))),
+  ]
+  const room = TREE_BOXES - under.length - over.length - 1
   return (
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
-      {(v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
-      {boxes
-        ? boxes.map(r => (
-            <Box
-              position="absolute"
-              left={round(v.x + dx * PW + (r.x * PW) / RES)}
-              bottom={round((v.lift ?? 0) + ((g.length - r.y - r.h) * PH) / RES)}
-              width={round((r.w * PW) / RES + SEAM)}
-              height={round((r.h * PH) / RES + SEAM)}
-              backgroundColor={r.c}
-            />
-          ))
-        : rectsOf(g).map(r => cell(r, v.x + dx * PW, v.lift ?? 0, g.length, PW / RES, PH / RES))}
+      {under}
+      {drawn(room, v.x + dx * PW, v.lift ?? 0, PW / RES, PH / RES)}
       {sunk}
-      {ball && ballRectsAt(ball.spin).map(r => cell(r, ball.x, ball.y, BALL, PW, PH))}
-      {(v.hearts ?? []).flatMap(h => rectsOf(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH)))}
-      {dot && rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH))}
-      {fly && rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH))}
-      {(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH)))}
+      {over}
     </Box>
   )
 }
