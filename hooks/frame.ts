@@ -387,6 +387,8 @@ type HeadSpec = {
   isSmiling?: boolean
   /** The sprite-left ear flicks outward. */
   isTwitching?: boolean
+  /** Both ears laid back, out to the sides: 0 up, to 1 as flat as startled ones. */
+  back?: number
   /** Seen from behind: no face. */
   isBack?: boolean
   /** The whole head tipped over about its centre (radians, clockwise). */
@@ -575,6 +577,8 @@ function head(g: Canvas, h: HeadSpec) {
   const tilt = h.tilt ?? 0
   // Startled: both ears turn out and back, flat to the sides.
   const isFlat = h.eyes === 'shock'
+  // How far the ears are turned: all the way startled, or as far as they are laid back.
+  const laid = isFlat ? 1 : (h.back ?? 0)
   // The hat, where it is worn: drawn once the head is, its brim over the brow.
   let worn: Hat | null = null
   for (const side of [-1, 1]) {
@@ -582,16 +586,16 @@ function head(g: Canvas, h: HeadSpec) {
     const isFlicked = h.isTwitching === true && side === -1
     // A point of the ear: how far out to its side, how far up, in the head's
     // pixels; turned with a startled ear (isTurned), then with the head.
-    const place = (out: number, rise: number, isTurned = isFlat): Point => {
+    const place = (out: number, rise: number, turned = laid): Point => {
       let p: Point = [ex + side * out * s, cy - up * rise * s]
-      // Startled, turned about where the ear meets the head, tip outward.
-      if (isTurned) p = turnAbout(p, ex + side * 7 * s, cy - up * 6 * s, side * up * EAR_FLAT_ANGLE)
+      // Startled or laid back, turned about where the ear meets the head, tip outward.
+      if (turned !== 0) p = turnAbout(p, ex + side * 7 * s, cy - up * 6 * s, side * up * EAR_FLAT_ANGLE * turned)
       return turnAbout(p, cx, cy, tilt)
     }
     if (h.isHatted && side === -1) {
       // The hat stays on as the ear under it turns flat, where its brim would
       // lie across the eye; a flick or a fright tosses the bobble up and out.
-      const on = (out: number, rise: number) => place(out, rise, false)
+      const on = (out: number, rise: number) => place(out, rise, 0)
       const [bx, by] = isFlicked || isFlat ? on(16.4, 12.4) : on(15.6, 10.4)
       // The bobble whole inside the canvas: the big face fills it side to side.
       const room = 2 * s + 1
@@ -718,6 +722,8 @@ export type View = {
   pour: 0 | 1 | 2
   /** A paw up to the bead under the leaf's tip: 0 not, 1 on its way up or down, 2 at it. */
   bat: 0 | 1 | 2
+  /** Its ears laid back, walking or running in the rain: 0 up, to 1 as flat as startled ones. */
+  earsBack: number
 }
 
 export const INITIAL_VIEW: View = {
@@ -759,6 +765,7 @@ export const INITIAL_VIEW: View = {
   pool: 0,
   pour: 0,
   bat: 0,
+  earsBack: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -931,7 +938,7 @@ function side({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 34, 22.5, 5.5, 5, 'B')
   const hx = 38.5
   const hy = 15.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: v.turn, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: v.turn, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 
@@ -977,7 +984,7 @@ function run({ g, v, ox }: PoseArgs): Point {
   // Head low and pushed forward, bobbing against the body.
   const hx = Math.min(41, shoulder[0] + 7.5)
   const hy = headY + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.75, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.75, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 

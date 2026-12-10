@@ -371,6 +371,9 @@ export const DRIP_UNDER = 4
 // is a breath in, head back; the sneeze, head down and eyes shut, and so
 // many drops out from under its nose; and back up.
 export const SNEEZE_AFTER = 30
+// On its feet in the rain, side on, its ears are laid back so far: of the
+// way to flat, as a startled cat's are.
+export const EARS_BACK = 0.7
 export const SNEEZE_EVERY = 300
 export const SNEEZE_IN = 3
 export const SNEEZE_HOLD = 3
@@ -952,6 +955,9 @@ export function createCat(env: CatEnv): Cat {
     if ((sim.pose === 'flick' || flickT > 0) && v.kind !== 'sleep') v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
     // What has gathered on its head, where the head as drawn now keeps it.
     if (capT >= CAP_AT[0] && bearsSnow(v)) v = { ...v, cap: capStage() }
+    // Out in the rain on its feet, at a stand, a walk or a run, its ears are
+    // laid back. Not off the ground, or pleased: hopping round, held up.
+    if (isRainy() && (v.kind === 'side' || v.kind === 'run') && v.lift === 0 && v.eyes !== 'happy') v = { ...v, earsBack: EARS_BACK }
     // A click on the cat: a short, pleased squint over whatever it is doing.
     if (happyT > 0 && v.eyes !== 'closed') v = { ...v, eyes: 'happy' }
     // A sneeze, over that too.

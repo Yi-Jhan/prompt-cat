@@ -647,6 +647,36 @@ test('batting at the bead, the paw that held the stalk is up on the low side of 
   }
 })
 
+test('laid back, its ears are lower and further out to the sides, the more the further; all the way, they are a startled cat’s; under a hat only the bare one turns; walking or running', () => {
+  const cells = (over: Partial<View>, code: string) => {
+    const f = frameOf({ ...INITIAL_VIEW, ...over }, false)
+    return f.g.flatMap((row, y) => row.flatMap((c, x) => (c === code ? [{ x: x / f.res + f.dx, up: (f.g.length - 1 - y) / f.res }] : [])))
+  }
+  for (const pose of [{ kind: 'side', turn: 0.6, legs: 1 }, { kind: 'run', legs: 1 }] as const) {
+    // The pink of the ears: how high it reaches, and how wide it is spread.
+    const ears = (earsBack: number, over: Partial<View> = {}) => {
+      const pink = cells({ ...pose, earsBack, ...over }, 'E')
+      const xs = pink.map(c => c.x)
+      return { n: pink.length, top: Math.max(...pink.map(c => c.up)), wide: Math.max(...xs) - Math.min(...xs) }
+    }
+    const [up, part, back, flat] = [0, 0.4, 0.7, 1].map(far => ears(far)) as [ReturnType<typeof ears>, ReturnType<typeof ears>, ReturnType<typeof ears>, ReturnType<typeof ears>]
+    expect(up.n).toBeGreaterThan(8)
+    expect(back.n).toBeGreaterThan(8)
+    expect(part.top).toBeLessThan(up.top - 0.5)
+    expect(back.top).toBeLessThan(part.top - 0.5)
+    expect(flat.top).toBeLessThanOrEqual(back.top)
+    expect(back.wide).toBeGreaterThan(up.wide + 3)
+    // All the way: as a startled cat's are.
+    expect(cells({ ...pose, earsBack: 1 }, 'E')).toEqual(cells({ ...pose, eyes: 'shock' }, 'E'))
+    // Under a hat there is one bare ear, and it turns.
+    const bare = ears(0, { hat: true })
+    const laid = ears(0.7, { hat: true })
+    expect(bare.n).toBeLessThan(up.n)
+    expect(laid.top).toBeLessThan(bare.top - 0.5)
+    expect(boxesWithin(frameOf({ ...INITIAL_VIEW, ...pose, earsBack: 0.7, hat: true }, false), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+  }
+})
+
 test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {
   const rising = leafOf({ leaf: 1, headDy: 0 })
   const up = leafOf({ leaf: 2 })

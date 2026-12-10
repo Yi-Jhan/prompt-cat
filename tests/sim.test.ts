@@ -13,6 +13,7 @@ import {
   CAP_HOLD,
   DRIP_EVERY,
   DRIP_OUT,
+  EARS_BACK,
   EYE_ROWS,
   LEAF_AFTER,
   LEAF_BAT,
@@ -664,6 +665,40 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
   expect(wide(shake[off + 4]!.v)).toBeGreaterThan(wide(shake[off]!.v) + 1)
   // No snow in any of it.
   expect(ticks.every(t => t.v.cap === 0 && t.v.prints.length === 0)).toBe(true)
+})
+
+test('on its feet in the rain, side on, its ears are laid back: at a stand, a walk or a run, and not sat, nor off the ground, nor pleased; under a clear sky, in the snow, or asked for less motion, they are up', () => {
+  const watch = (props: Partial<CatProps>, isReduced = false) => {
+    const views: View[] = []
+    const size = { columns: 120, rows: 3 }
+    const all = { ...CAT_DEFAULTS, ...props }
+    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: m => void (size.rows = m.rows), seed: 5 })
+    const seen: View[] = []
+    for (let i = 0; i < 6_000; i++) {
+      cat.tick()
+      seen.push(views[views.length - 1]!)
+    }
+    return seen
+  }
+  const rainy = watch({ rain: true, busy: true })
+  const isAfoot = (v: View) => (v.kind === 'side' || v.kind === 'run') && v.lift === 0 && v.eyes !== 'happy'
+  // It walks, and it sits, in that time; and its ears are back for the one and not the other.
+  expect(rainy.filter(v => v.kind === 'side' && v.legs !== rainy[0]!.legs).length).toBeGreaterThan(50)
+  expect(rainy.filter(v => v.kind === 'sit').length).toBeGreaterThan(50)
+  expect(rainy.every(v => v.earsBack === (isAfoot(v) ? EARS_BACK : 0))).toBe(true)
+  expect(EARS_BACK).toBeGreaterThan(0.5)
+  expect(EARS_BACK).toBeLessThan(1)
+  for (const [props, isReduced] of [[{ busy: true }, false], [{ busy: true, snow: true }, false], [{ busy: true, rain: true }, true]] as const) {
+    const seen = watch(props, isReduced)
+    // (Asked for less motion it sits still: it is not on its feet at all.)
+    expect(seen.some(isAfoot)).toBe(!isReduced)
+    expect(seen.every(v => v.earsBack === 0)).toBe(true)
+  }
+  // Where it is and what it does are a dry cat's: only its ears differ.
+  const dry = watch({ busy: true })
+  // (Where it is but for the sway as it shakes itself dry: so, where it walks.)
+  const afoot = (seen: View[]) => seen.map(v => (v.kind === 'sit' ? 'sit' : `${v.kind} ${v.x} ${v.legs}`))
+  expect(afoot(rainy)).toEqual(afoot(dry))
 })
 
 test('wet through to the second stage it sneezes, first soon and then every so often: a breath in, head back; then head down, eyes shut, and drops out from under its nose the way it faces; in none of its time', () => {
