@@ -13,6 +13,7 @@ import {
   CAP_HOLD,
   DRIP_EVERY,
   DRIP_OUT,
+  EYE_ROWS,
   LEAF_AFTER,
   LEAF_BAT,
   LEAF_BEAD,
@@ -33,6 +34,12 @@ import {
   SHED_FLING,
   SHED_TICKS,
   SLEEP_TICKS,
+  SNEEZE_AFTER,
+  SNEEZE_EVERY,
+  SNEEZE_HOLD,
+  SNEEZE_IN,
+  SNEEZE_SPRAY,
+  SNEEZE_TICKS,
   SOAKED,
   SPRAY,
   STRIDE,
@@ -611,13 +618,15 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
 
   // Dry at first; then the drops, each let go beside its head, one at a time.
   expect(wet.slice(0, WET_AT[0]).every(t => t.v.clumps.length === 0)).toBe(true)
+  // (The small ones are what it sneezes: another test's.)
+  const dripsOf = (t: { v: View }) => t.v.clumps.filter(d => d.size === 2)
   const drips: { tick: number; side: number }[] = []
   wet.forEach((t, i) => {
-    const before = i === 0 ? 0 : wet[i - 1]!.v.clumps.length
-    if (t.v.clumps.length <= before) return
-    expect(t.v.clumps.length).toBe(before + 1)
-    const drop = t.v.clumps[t.v.clumps.length - 1]!
-    expect(drop.size).toBe(2)
+    const before = i === 0 ? 0 : dripsOf(wet[i - 1]!).length
+    const now = dripsOf(t)
+    if (now.length <= before) return
+    expect(now.length).toBe(before + 1)
+    const drop = now[now.length - 1]!
     // How far from the cat's middle it fell, and on which side.
     const out = drop.x + PW - (t.v.x + MIDDLE)
     expect(Math.abs(out)).toBeGreaterThan(DRIP_OUT - 0.3)
@@ -655,6 +664,92 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
   expect(wide(shake[off + 4]!.v)).toBeGreaterThan(wide(shake[off]!.v) + 1)
   // No snow in any of it.
   expect(ticks.every(t => t.v.cap === 0 && t.v.prints.length === 0)).toBe(true)
+})
+
+test('wet through to the second stage it sneezes, first soon and then every so often: a breath in, head back; then head down, eyes shut, and drops out from under its nose the way it faces; in none of its time', () => {
+  const { c, ticks, step, stepUntil } = rained({ busy: true, typing: true })
+  const dry = aCat()
+  dry.setProps({ busy: true, typing: true })
+  expect(stepUntil(() => c.cat.pose() === 'type', 50)).toBe(true)
+  const from = ticks.length
+  step(WET_AT[1] + SNEEZE_AFTER + SNEEZE_EVERY + 60)
+  for (let i = 0; i < ticks.length; i++) dry.cat.tick()
+  const wet = ticks.slice(from)
+  expect(wet.every(t => t.pose === 'type')).toBe(true)
+  // The head as it is drawn, typing, with no sneeze: the same all along.
+  const rest = wet[0]!.v.headDy
+  // Where each sneeze begins: its head is back.
+  const back = wet.map(t => t.v.headDy === rest - 1)
+  const starts = back.flatMap((is, i) => (is && !back[i - 1] ? [i] : []))
+  expect(starts.length).toBe(2)
+  // Not before it is that wet, and soon after; and then every so often.
+  expect(starts[0]!).toBeGreaterThanOrEqual(WET_AT[1])
+  expect(starts[0]!).toBeLessThan(WET_AT[1] + SNEEZE_AFTER + 8)
+  expect(starts[1]! - starts[0]!).toBe(SNEEZE_EVERY + SNEEZE_TICKS)
+  const small = (t: { v: View }) => t.v.clumps.filter(d => d.size === 1)
+  expect(wet.slice(0, starts[0]!).every(t => small(t).length === 0 && t.v.headDy === rest)).toBe(true)
+  for (const at of starts) {
+    const sneeze = wet.slice(at, at + SNEEZE_TICKS)
+    const up = SNEEZE_TICKS - SNEEZE_IN - SNEEZE_HOLD
+    // Back, down, and on its way up; its eyes shut for all of it, tight as it sneezes.
+    expect(sneeze.map(t => t.v.headDy - rest)).toEqual([
+      ...Array.from({ length: SNEEZE_IN }, () => -1),
+      ...Array.from({ length: SNEEZE_HOLD }, () => 2),
+      ...Array.from({ length: up }, () => 1),
+    ])
+    expect(sneeze.map(t => t.v.eyes)).toEqual([
+      ...Array.from({ length: SNEEZE_IN }, () => 'blink'),
+      ...Array.from({ length: SNEEZE_HOLD }, () => 'closed'),
+      ...Array.from({ length: up }, () => 'blink'),
+    ])
+    expect(wet[at + SNEEZE_TICKS]!.v.headDy).toBe(rest)
+    // The drops: none as it breathes in, then all at once as its head comes
+    // down, small, from under its eyes, and out the way it faces.
+    expect(sneeze.slice(0, SNEEZE_IN).every(t => small(t).length === 0)).toBe(true)
+    const out = sneeze[SNEEZE_IN]!
+    expect(small(out).length).toBe(SNEEZE_SPRAY)
+    const later = sneeze[SNEEZE_IN + 3]!
+    const middle = out.v.x + MIDDLE
+    const reach = (t: { v: View }) => Math.max(...small(t).map(d => (d.x + PW / 2 - middle) * out.v.facing))
+    expect(small(later).length).toBe(SNEEZE_SPRAY)
+    expect(reach(later)).toBeGreaterThan(reach(out) + 0.3)
+    expect(Math.min(...small(later).map(d => (d.x + PW / 2 - middle) * out.v.facing))).toBeGreaterThan(0)
+    expect(Math.max(...small(out).map(d => d.y))).toBeLessThan(EYE_ROWS)
+    expect(Math.min(...small(out).map(d => d.y))).toBeGreaterThan(0.4)
+  }
+  // It types on through it: what a dry cat does, when that one does.
+  expect(c.cat.pose()).toBe(dry.cat.pose())
+  expect(c.view().x).toBe(dry.view().x)
+})
+
+test('dry, or only damp, it does not sneeze; nor where no rain is seen to fall, nor asleep', () => {
+  const sneezes = (props: Partial<CatProps>, isReduced = false, ticks = WET_AT[1] + SNEEZE_AFTER + 200) => {
+    const views: View[] = []
+    const size = { columns: 80, rows: 3 }
+    const all = { ...CAT_DEFAULTS, ...props }
+    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: m => void (size.rows = m.rows), seed: 1 })
+    let n = 0
+    for (let i = 0; i < ticks; i++) {
+      cat.tick()
+      const v = views[views.length - 1]!
+      if (v.clumps.some(d => d.size === 1) || (v.eyes === 'closed' && v.kind !== 'sleep')) n++
+    }
+    return n
+  }
+  expect(sneezes({ rain: true, busy: true, typing: true })).toBeGreaterThan(0)
+  expect(sneezes({ busy: true, typing: true })).toBe(0)
+  expect(sneezes({ rain: true, busy: true, typing: true }, true)).toBe(0)
+  expect(sneezes({ rain: true, busy: true, typing: true }, false, WET_AT[1] - 5)).toBe(0)
+  // Asleep under its leaf it is no wetter, and is not drawn again but to breathe.
+  const { c, ticks, step, stepUntil } = rained()
+  expect(stepUntil(() => c.cat.pose() === 'sleep')).toBe(true)
+  const from = ticks.length
+  step(SNEEZE_EVERY * 2)
+  // (Once what was in the air as it lay down has fallen.)
+  const asleep = ticks.slice(from + 20).filter(t => t.pose === 'sleep')
+  expect(asleep.length).toBeGreaterThan(SNEEZE_EVERY)
+  expect(asleep.every(t => t.v.leaf === 3 && t.v.eyes === 'closed' && t.v.clumps.every(d => d.size !== 1))).toBe(true)
+  expect(new Set(asleep.map(t => t.v.headDy)).size).toBe(1)
 })
 
 test('asleep in the rain its leaf is stuck in the ground over it, and it says where: it sleeps dry, and nothing drips; woken, the leaf is off it and it has nothing to shake off', () => {

@@ -366,6 +366,18 @@ export const SPRAY = 9
 // edge, and how far under it (sprite pixels).
 export const DRIP_OUT = 1.5
 export const DRIP_UNDER = 4
+// Wet through to the second stage, it sneezes: first when it has been so
+// wet this long, and then every so often, for as long as it is. A sneeze
+// is a breath in, head back; the sneeze, head down and eyes shut, and so
+// many drops out from under its nose; and back up.
+export const SNEEZE_AFTER = 30
+export const SNEEZE_EVERY = 300
+export const SNEEZE_IN = 3
+export const SNEEZE_HOLD = 3
+export const SNEEZE_TICKS = 8
+export const SNEEZE_SPRAY = 3
+// Its nose, below the middle of its eyes, the head down for the sneeze (sprite pixels).
+const SNEEZE_NOSE = 5.5
 // Sat in the rain this long (ticks), it takes a leaf up over itself: so many
 // ticks on its way up, and as many on its way down before what it does next.
 // Under it the cat gets no wetter, and the rain runs off the leaf's low
@@ -537,6 +549,10 @@ export function createCat(env: CatEnv): Cat {
   let poolT = 0
   let pourT = -1
   let dripSide: 1 | -1 = 1
+  // How long until it sneezes next, wet as it is; and how far into a
+  // sneeze it is, or -1.
+  let sneezeIn = SNEEZE_AFTER
+  let achooT = -1
   /** Ticks it has sat in the rain, this time. */
   let leafT = 0
 
@@ -725,6 +741,42 @@ export function createCat(env: CatEnv): Cat {
   const wetStage = () => WET_AT.filter(t => wetT >= t).length
   const isSoaked = () => wetT >= SOAKED
 
+  // A head it can sneeze with: up and still enough, as one that keeps its
+  // snow is, and awake. A sleeping cat is not drawn again but to breathe.
+  const canSneeze = (v: View) => !POSES[sim.pose].isDormant && bearsSnow(v)
+  // Wet enough, it sneezes every so often: over whatever it is doing, in
+  // none of its time and by none of its random choices. Not where no rain is
+  // seen to fall. Where its head is not one to sneeze with, it waits.
+  const stepSneeze = () => {
+    if (!isRainy() || wetStage() < 2) {
+      sneezeIn = SNEEZE_AFTER
+      achooT = -1
+      return
+    }
+    if (achooT < 0) {
+      if (--sneezeIn > 0 || !canSneeze(shown)) return
+      sneezeIn = SNEEZE_EVERY
+      achooT = 0
+      return
+    }
+    achooT++
+    // The sneeze: drops out from under its nose, the way it faces, low.
+    if (achooT === SNEEZE_IN && canSneeze(shown)) {
+      const [x, y] = headSpot(-SNEEZE_NOSE)
+      for (let i = 0; i < SNEEZE_SPRAY; i++) {
+        clumps.push({ x: x + shown.facing * 0.8, y, vx: shown.facing * (0.1 + i * 0.07), vy: -0.012 * (1 + (i % 2)), size: 1 })
+      }
+    }
+    if (achooT >= SNEEZE_TICKS) achooT = -1
+  }
+  // The head, sneezing: back as it breathes in, down and its eyes shut as it
+  // sneezes, and on its way back up.
+  const sneezeView = (v: View): View => {
+    if (achooT < SNEEZE_IN) return { ...v, headDy: v.headDy - 1, eyes: 'blink' }
+    if (achooT < SNEEZE_IN + SNEEZE_HOLD) return { ...v, headDy: v.headDy + 2, eyes: 'closed' }
+    return { ...v, headDy: v.headDy + 1, eyes: 'blink' }
+  }
+
   // Shaken dry: the rain on it flies off in drops, if it was wet enough to drip.
   const shakeDry = () => {
     const stage = wetStage()
@@ -773,6 +825,7 @@ export function createCat(env: CatEnv): Cat {
   // sleeping cat is not drawn again but to breathe. Under its leaf it gets no
   // wetter and its head does not drip: the rain runs off the leaf's edge.
   const stepWet = () => {
+    stepSneeze()
     leafT = isRaining() && sim.pose === 'sit' ? leafT + 1 : 0
     if (shown.leaf !== 2) {
       leafDrips = 0
@@ -900,7 +953,9 @@ export function createCat(env: CatEnv): Cat {
     // What has gathered on its head, where the head as drawn now keeps it.
     if (capT >= CAP_AT[0] && bearsSnow(v)) v = { ...v, cap: capStage() }
     // A click on the cat: a short, pleased squint over whatever it is doing.
-    return happyT > 0 && v.eyes !== 'closed' ? { ...v, eyes: 'happy' } : v
+    if (happyT > 0 && v.eyes !== 'closed') v = { ...v, eyes: 'happy' }
+    // A sneeze, over that too.
+    return achooT >= 0 && canSneeze(v) ? sneezeView(v) : v
   }
 
   const push = () => {
