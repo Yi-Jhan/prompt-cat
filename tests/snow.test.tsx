@@ -44,7 +44,7 @@ const flakesOf = (all: unknown) => [
 const places = (all: Drawn[]) => JSON.stringify(all.map(b => [b.props?.left, b.props?.bottom]))
 
 // The cell holds the cat's Client, and in winter the snow's under it.
-const CLIENTS = ['cat', 'snow']
+const CLIENTS = ['cat', 'snow', 'snowman']
 const resizeAll = async (ui: Mounted) => {
   for (const key of CLIENTS) await ui.resize({ columns: COLUMNS, rows: ROWS, in: key }).catch(() => undefined)
 }

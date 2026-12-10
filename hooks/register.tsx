@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register, Timer } from 'claude-code'
 
 import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
-import type { CatProps, SnowProps } from './props'
+import type { CatProps, SnowProps, SnowmanProps } from './props'
 import { tallyOf, workOf } from './work'
 
 const LONG_TURN_MS = 10_000
@@ -163,12 +163,20 @@ export const register: Register = on => {
     }
 
     // In winter the snow lies under the cat, a Client of its own: its flakes
-    // redraw the snow alone, and the cat's drawing stays the cat's size.
-    const snowProps: SnowProps = { terrain: await read($, terrain), idle: await read($, idle) }
+    // redraw the snow alone, and the cat's drawing stays the cat's size. Under
+    // the snow stands the snowman, a Client of its own again: the field lies
+    // over its foot, and the three drawings each stay inside what the engine
+    // draws.
+    const seed = await read($, terrain)
+    const snowProps: SnowProps = { terrain: seed, idle: await read($, idle) }
+    const snowmanProps: SnowmanProps = { terrain: seed }
     return (
       <Box width={0}>
         <Box position="absolute" anchor="above" right={0} bottom={0}>
           <Box width={width} height={height}>
+            <Box position="absolute" left={0} bottom={0}>
+              <Client key="snowman" module="./snowman.tsx" width={width} height={height} props={snowmanProps} />
+            </Box>
             <Box position="absolute" left={0} bottom={0}>
               <Client key="snow" module="./snow.tsx" width={width} height={height} props={snowProps} />
             </Box>

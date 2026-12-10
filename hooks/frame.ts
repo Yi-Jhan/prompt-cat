@@ -70,6 +70,10 @@ export type Code =
   | 'A'
   | 'M'
   | 'U'
+  | 'Q'
+  | 'J'
+  | 'V'
+  | 'Z'
 type Grid = (Code | null)[][]
 export type Point = readonly [number, number]
 
@@ -107,6 +111,15 @@ export const COLORS: Record<Code, string> = {
   // The Santa hat: red felt, and the fur of its brim and bobble.
   M: '#d6303c',
   U: '#f4f2ec',
+  // The snowman: a carrot for a nose; twigs for arms, light enough a brown
+  // to show on a dark theme; the line round it, as its snow is white and its
+  // hat black, and one or the other is nothing on a theme without it; and
+  // the green its scarf is striped with. Its shade is the field's blue, its
+  // coal and its hat the cat's black, its red the Santa hat's felt.
+  Q: '#f08a2e',
+  J: '#9b7a55',
+  V: '#a9bcd6',
+  Z: '#3f9e4a',
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +265,8 @@ const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C', '
 // finer grid needs more of them for the same rim). Measured straight, not
 // step by step along the sides, so the rim is as thick along a slope as along
 // a side: grown a step at a time, a slope's rim came out thinner, and uneven.
-function rim(g: Grid, width = 1) {
+// as: the rim's colour. round: the colours it goes round.
+function rim(g: Grid, width = 1, as: Code = 'o', round: ReadonlySet<Code> = SOLID) {
   const h = g.length
   const w = g[0]?.length ?? 0
   const reach: Point[] = []
@@ -266,7 +280,7 @@ function rim(g: Grid, width = 1) {
     const row = g[y]!
     for (let x = 0; x < w; x++) {
       const c = row[x]
-      if (c && SOLID.has(c)) solid[y * w + x] = 1
+      if (c && round.has(c)) solid[y * w + x] = 1
     }
   }
   const isSolid = (x: number, y: number) => x >= 0 && x < w && y >= 0 && y < h && solid[y * w + x] === 1
@@ -286,7 +300,7 @@ function rim(g: Grid, width = 1) {
     }
   }
   for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) if (isRim[y * w + x]) put(g, x, y, 'o')
+    for (let x = 0; x < w; x++) if (isRim[y * w + x]) put(g, x, y, as)
   }
 }
 
@@ -1678,6 +1692,85 @@ const starFrames = [
 ].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
 export function starFrame(stage: number): Grid {
   return starFrames[stage < STAR_LIFE - 3 ? 0 : 1]!
+}
+
+// ---------------------------------------------------------------------------
+// The snowman, standing on the snow field all winter (snow.tsx places it).
+// ---------------------------------------------------------------------------
+
+/** The snowman's box, in sprite pixels: it stands on the box's bottom edge. */
+export const SNOWMAN_W = 28
+export const SNOWMAN_H = 36
+
+// What the line goes round: all of it but its arms.
+const SNOWMAN_LINED = new Set<Code>(['H', 'A', 'B', 'M', 'Z', 'Q'])
+
+// A head on a body, two balls of white snow, each shaded with the field's
+// blue along its lower right. A black top hat with a red band, worn at a
+// tilt; coal for eyes, a smile and three buttons; a carrot pointing the way
+// the cat usually is; twigs held up for arms; a scarf striped red and green,
+// its two ends down its front. Drawn once, in the cat's pixels.
+let snowmanKept: Prop | null = null
+export function snowman(): Prop {
+  snowmanKept ??= prop(SNOWMAN_W, SNOWMAN_H, RES, 0, COLORS.V, g => {
+    const mid = SNOWMAN_W / 2
+    // The arms first, behind the body: each a twig held up and out, forked.
+    for (const side of [-1, 1]) {
+      const at = (out: number, y: number): Point => [mid + side * out, y]
+      path(g, [at(5.5, 24), at(12, 19)], 0.5, 'J')
+      path(g, [at(9.6, 20.9), at(12.3, 21.6)], 0.45, 'J')
+      path(g, [at(10, 20.5), at(9.9, 17.6)], 0.45, 'J')
+    }
+    // A ball: the shade, then white over all of it but its lower right.
+    const ball = (cy: number, rx: number, ry: number) => {
+      ellipse(g, mid, cy, rx, ry, 'A')
+      ellipse(g, mid - 0.8, cy - 1.1, rx, ry, 'H', 'A')
+    }
+    ball(27.7, 8.4, 8.1)
+    ball(15.1, 5.8, 5.6)
+
+    // The scarf: a band round its neck striped across, and two ends down its
+    // front striped the other way.
+    const neck = 20.1
+    capsule(g, [mid - 4.3, neck], [mid + 4.3, neck], 1.35, 'M')
+    for (const dx of [-3.4, -0.6, 2.2]) capsule(g, [mid + dx, neck - 1.4], [mid + dx, neck + 1.4], 0.65, 'Z', 'M')
+    const ends: [Point, Point][] = [
+      [[mid + 0.7, neck + 1], [mid + 0.2, neck + 4.6]],
+      [[mid + 2.9, neck + 1], [mid + 3.8, neck + 4]],
+    ]
+    for (const [from, to] of ends) {
+      capsule(g, from, to, 1.2, 'M')
+      for (const u of [0.45, 0.95]) {
+        const x = from[0] + (to[0] - from[0]) * u
+        const y = from[1] + (to[1] - from[1]) * u
+        capsule(g, [x - 1.2, y], [x + 1.2, y], 0.55, 'Z', 'M')
+      }
+    }
+
+    // Coal eyes, a carrot, a smile under it, and three coal buttons.
+    for (const dx of [-2.2, 1.6]) ellipse(g, mid + dx, 14.3, 0.9, 0.9, 'B')
+    triangle(g, [mid - 0.3, 15.4], [mid - 0.3, 16.8], [mid - 5.6, 16.6], 'Q')
+    path(g, [[mid - 2.7, 17.4], [mid - 1.3, 18.2], [mid + 0.4, 18.2], [mid + 1.8, 17.4]], 0.4, 'B')
+    for (const y of [26.6, 29.3, 32]) ellipse(g, mid - 0.5, y, 0.8, 0.8, 'B')
+
+    // The hat, tilted: across its brim and up its crown from the middle of
+    // the brim, which lies on the head's top a little to the left.
+    const tilt = -0.22
+    const on = (across: number, up: number): Point => [
+      mid - 0.7 + across * Math.cos(tilt) + up * Math.sin(tilt),
+      10.3 + across * Math.sin(tilt) - up * Math.cos(tilt),
+    ]
+    const slab = (left: number, right: number, flare: number, from: number, to: number, c: Code) => {
+      triangle(g, on(left, from), on(right, from), on(right + flare, to), c)
+      triangle(g, on(left, from), on(right + flare, to), on(left - flare, to), c)
+    }
+    slab(-3.7, 3.7, 0.9, 0.3, 6.8, 'B')
+    slab(-3.8, 3.8, 0.2, 1.1, 2.7, 'M')
+    capsule(g, on(-6.3, 0), on(6.3, 0), 0.95, 'B')
+
+    rim(g, g.k, 'V', SNOWMAN_LINED)
+  })
+  return snowmanKept
 }
 
 // A grid's rectangles, kept as long as the grid is: the fixed pictures of

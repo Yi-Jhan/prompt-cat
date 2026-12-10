@@ -1,0 +1,81 @@
+import type { ClientModule, RenderElement } from 'claude-code'
+
+import { fieldDepth, hash } from './field'
+import { CW, SNOWMAN_W, propBoxes, snowman } from './frame'
+import { PH, PW, SEAM, SNOW_EDGE, SNOW_TAPER, round } from './geometry'
+import { SNOWMAN_DEFAULTS, propsOf } from './props'
+import type { SnowmanProps } from './props'
+
+// ---------------------------------------------------------------------------
+// The snowman: it stands in the snow field all winter.
+//
+// Drawn by a Client of its own, under the snow's: the field lies over its
+// foot, the flakes fall in front of it, and their falling never redraws it.
+// In the snow's own drawing it was one drawing too large: with the field and
+// the flakes, a region some 330 columns wide or past 600 went over what the
+// engine draws, and the snow was gone.
+// ---------------------------------------------------------------------------
+
+// How far its foot is sunk in the field, in sprite pixels: the round
+// underside of its body is out of sight.
+const SNOWMAN_SINK = 3
+
+// Where it stands over a region so many columns wide: its box's left edge in
+// columns and its foot's height in rows; null where the region has no room
+// for it. On the field's flat, in its right half and clear of its bank
+// there: the cat starts at the left end, a cat's width, and the snowman is
+// not behind it. Where in that, the seed says: each field has its snowman
+// somewhere of its own.
+function placeOf(seed: number, columns: number): { left: number; bottom: number } | null {
+  const half = (SNOWMAN_W * PW) / 2
+  const first = Math.max(columns / 2, SNOW_EDGE + SNOW_TAPER + CW * PW + half)
+  const last = columns - SNOW_EDGE - SNOW_TAPER - half
+  if (last < first) return null
+  const middle = first + hash(seed, 7) * (last - first)
+  // On whole sprite pixels, as the cat's own are.
+  const left = Math.round((middle - half) / PW) * PW
+  // The field under it, at its lowest: it stands in the snow, not over a dip.
+  let depth = Infinity
+  for (let px = 0; px <= SNOWMAN_W; px++) depth = Math.min(depth, fieldDepth(left / PW + px, seed, columns))
+  return { left, bottom: Math.max(0, depth - SNOWMAN_SINK) * PH }
+}
+
+// Its boxes, and the field and width they were placed for: it changes only
+// on a resize or with the field.
+let drawnFor = ''
+let drawn: RenderElement[] = []
+
+const snowmanClient: ClientModule<SnowmanProps> = (props, surface) => {
+  const { terrain } = propsOf(SNOWMAN_DEFAULTS, props)
+  const { Box } = surface.elements
+  const { columns } = surface
+  const key = `${terrain},${columns}`
+  if (key !== drawnFor) {
+    drawnFor = key
+    const place = columns > 0 ? placeOf(terrain, columns) : null
+    const man = snowman()
+    // Each of its pixels the size of the cat's, placed up from the region's
+    // bottom edge, which stays put as the region grows or shrinks.
+    const pw = PW / man.res
+    const ph = PH / man.res
+    drawn = place
+      ? propBoxes(man, false).map(r => (
+          <Box
+            position="absolute"
+            left={round(place.left + r.x * pw)}
+            bottom={round(place.bottom + (man.rows - r.y - r.h) * ph)}
+            width={round(r.w * pw + SEAM)}
+            height={round(r.h * ph + SEAM)}
+            backgroundColor={r.c}
+          />
+        ))
+      : []
+  }
+  return (
+    <Box width="100%" height="100%">
+      {drawn}
+    </Box>
+  )
+}
+
+export default snowmanClient

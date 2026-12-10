@@ -15,8 +15,9 @@ const beside = (columns: number) =>
     props: { maxColumns: 0, floatRows: 20, floatColumns: columns, isWorking: false, view: {} },
   }) as const
 
-// The Clients drawn in the cell, by key.
-const CLIENTS = ['cat', 'snow']
+// The Clients drawn in the cell, by key: in winter the snow lies under the
+// cat, and the snowman stands under the snow.
+const CLIENTS = ['cat', 'snow', 'snowman']
 
 // Every Client in the cell, at a size; those the cell does not hold are passed by.
 const resizeAll = async (ui: { resize: (t: { columns: number; rows: number; in?: string }) => Promise<void> }, columns: number, rows: number) => {
@@ -33,7 +34,7 @@ const largest = async (ui: { drawn: (s: { in: string }) => Promise<unknown> }, h
   return most
 }
 
-for (const columns of [120, 260, 400, 600]) {
+for (const columns of [120, 260, 330, 400, 600, 700, 900]) {
   test(`in winter at ${columns} columns, sitting or held up, every Client stays within what the engine draws`, { timeoutMs: 30_000 }, async ($, on) => {
     mock.clock(on, { now: DECEMBER })
     on('session.start', (_, e) => ({ cwd: e.cwd }))

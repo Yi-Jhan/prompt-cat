@@ -1,0 +1,170 @@
+import { expect, mock, test } from 'claude-code/testing'
+
+import { COLORS, SNOWMAN_H, SNOWMAN_W, TREE_BOXES, propBoxes, snowman } from '../hooks/frame'
+import { PH, PW } from '../hooks/geometry'
+
+const ROWS = 3
+
+const beside = (columns: number) =>
+  ({
+    plugin: 'prompt-cat',
+    surface: 'desktop',
+    component: 'BesidePrompt',
+    props: { maxColumns: 0, floatRows: 20, floatColumns: columns, isWorking: false, view: {} },
+  }) as const
+
+// 00:00 UTC on 10 December 2026, 28 February 2027, 1 March 2027 and 1 July 2026.
+const DECEMBER = 1796860800000
+const FEBRUARY = 1803772800000
+const MARCH = 1803859200000
+const JULY = 1782864000000
+
+type Drawn = { props?: { backgroundColor?: string; left?: number; bottom?: number; width?: number; height?: number } }
+type Mounted = {
+  advance: (ms: number) => Promise<void>
+  resize: (t: { columns: number; rows: number; in?: string }) => Promise<void>
+  findAll: (q: { type: 'Box'; in: string }) => Promise<unknown>
+  drawn: (s: { in: string }) => Promise<unknown>
+  unmount: () => Promise<void>
+}
+
+// The cell holds the cat's Client, and in winter the snow's and the snowman's under it.
+const resizeAll = async (ui: Mounted, columns: number) => {
+  for (const key of ['cat', 'snow', 'snowman']) await ui.resize({ columns, rows: ROWS, in: key }).catch(() => undefined)
+}
+// The snowman's boxes, the Box that holds them aside; none where the cell holds no snowman.
+const manOf = async (ui: Mounted) =>
+  ((await ui.findAll({ type: 'Box', in: 'snowman' }).catch(() => [])) as Drawn[]).filter(b => b.props?.left !== undefined)
+const of = (all: Drawn[], colour: string) => all.filter(b => b.props?.backgroundColor === colour)
+
+// ---------------------------------------------------------------------------
+// Its picture.
+// ---------------------------------------------------------------------------
+
+test('the snowman: white snow shaded blue, a black hat with a red band, a striped scarf, coal, a carrot and twigs', () => {
+  const colours = new Set(propBoxes(snowman(), true).map(r => r.c))
+  for (const c of ['H', 'A', 'B', 'M', 'Z', 'Q', 'J', 'V'] as const) expect(colours.has(COLORS[c])).toBe(true)
+})
+
+test('the snowman is drawn in the cat\'s pixels, whole inside its box but for its foot, with a line round it', () => {
+  const man = snowman()
+  const paint = man.picture.paints[0]!
+  expect(man.res).toBe(1.5)
+  expect([paint[0]!.length, paint.length]).toEqual([SNOWMAN_W * man.res, SNOWMAN_H * man.res])
+  // Nothing on the box's top row or its sides: its hat and its arms are not cut off.
+  expect(paint[0]!.every(c => c === null)).toBe(true)
+  for (const row of paint) expect([row[0], row[row.length - 1]]).toEqual([null, null])
+  // Its foot is on the box's bottom edge, to stand in the snow.
+  expect(paint[paint.length - 1]!.some(c => c !== null)).toBe(true)
+  // The line: part-opaque boxes of its colour, under the rest.
+  const smooth = propBoxes(man, false)
+  expect(smooth[0]!.c.length).toBe(9)
+  expect(smooth[0]!.c.startsWith(COLORS.V)).toBe(true)
+})
+
+test('the snowman fits a drawing of its own, smooth', () => {
+  expect(propBoxes(snowman(), false).length).toBeLessThanOrEqual(TREE_BOXES - 1)
+  expect(propBoxes(snowman(), true).length).toBeLessThan(propBoxes(snowman(), false).length)
+})
+
+// ---------------------------------------------------------------------------
+// Where and when it stands.
+// ---------------------------------------------------------------------------
+
+for (const [name, now, isWinter] of [
+  ['December', DECEMBER, true],
+  ['the last of February', FEBRUARY, true],
+  ['the first of March', MARCH, false],
+  ['July', JULY, false],
+] as const) {
+  test(`a snowman in ${name}: ${isWinter}`, async ($, on) => {
+    mock.clock(on, { now })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount(beside(120))
+    await resizeAll(ui, 120)
+    await ui.advance(300)
+    const man = await manOf(ui)
+    expect(man.length > 0).toBe(isWinter)
+    // Its carrot: nothing else drawn is that orange.
+    expect(of(man, COLORS.Q).length > 0).toBe(isWinter)
+    await ui.unmount()
+  })
+}
+
+for (const columns of [60, 120, 260, 600]) {
+  test(`at ${columns} columns the snowman stands whole in the field's right half, its foot in the snow`, async ($, on) => {
+    mock.clock(on, { now: DECEMBER })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount(beside(columns))
+    await resizeAll(ui, columns)
+    await ui.advance(300)
+    const man = await manOf(ui)
+    expect(man.length).toBe(propBoxes(snowman(), false).length)
+    const lefts = man.map(b => b.props?.left ?? 0)
+    const rights = man.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0))
+    const bottoms = man.map(b => b.props?.bottom ?? 0)
+    const tops = man.map(b => (b.props?.bottom ?? 0) + (b.props?.height ?? 0))
+    // Its body, the widest of its snow, is all in the right half; all of it is in the region.
+    const snow = of(man, COLORS.H)
+    expect(Math.min(...snow.map(b => b.props?.left ?? 0))).toBeGreaterThanOrEqual(columns / 2)
+    expect(Math.min(...lefts)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...rights)).toBeLessThanOrEqual(columns)
+    expect(Math.max(...rights) - Math.min(...lefts)).toBeLessThanOrEqual(SNOWMAN_W * PW + 0.01)
+    expect(Math.min(...bottoms)).toBeGreaterThanOrEqual(0)
+    expect(Math.max(...tops)).toBeLessThanOrEqual(ROWS)
+    // Its foot is under the field's top there: the field's white crest lies over it.
+    const from = Math.min(...snow.map(b => b.props?.left ?? 0))
+    const to = Math.max(...snow.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0)))
+    const field = ((await ui.findAll({ type: 'Box', in: 'snow' })) as Drawn[]).filter(
+      b => b.props?.backgroundColor === '#ffffff' && (b.props?.left ?? 0) < to && (b.props?.left ?? 0) + (b.props?.width ?? 0) > from,
+    )
+    const crest = Math.max(...field.map(b => (b.props?.bottom ?? 0) + (b.props?.height ?? 0)))
+    expect(Math.min(...bottoms)).toBeLessThan(crest - 2 * PH)
+    await ui.unmount()
+  })
+}
+
+test('a region too narrow for a cat and a snowman has no snowman', async ($, on) => {
+  mock.clock(on, { now: DECEMBER })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(beside(20))
+  await resizeAll(ui, 20)
+  await ui.advance(300)
+  expect((await manOf(ui)).length).toBe(0)
+  await ui.unmount()
+})
+
+const stands: string[] = []
+for (const now of [DECEMBER, DECEMBER + 3_600_000, DECEMBER]) {
+  test(`a conversation started at ${now} has its snowman somewhere of its own`, async ($, on) => {
+    mock.clock(on, { now })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount(beside(260))
+    await resizeAll(ui, 260)
+    await ui.advance(300)
+    stands.push(JSON.stringify((await manOf(ui)).map(b => [b.props?.left, b.props?.bottom])))
+    // Another time, another place; the same time, the same place.
+    if (stands.length === 2) expect(stands[1]).not.toBe(stands[0])
+    if (stands.length === 3) expect(stands[2]).toBe(stands[0])
+    await ui.unmount()
+  })
+}
+
+test('the flakes falling never redraw the snowman', { timeoutMs: 60_000 }, async ($, on) => {
+  mock.clock(on, { now: DECEMBER })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(beside(120))
+  await resizeAll(ui, 120)
+  await ui.advance(300)
+  const first = JSON.stringify(await ui.drawn({ in: 'snowman' }))
+  const snow = JSON.stringify(await ui.drawn({ in: 'snow' }))
+  await ui.advance(3000)
+  expect(JSON.stringify(await ui.drawn({ in: 'snow' }))).not.toBe(snow)
+  expect(JSON.stringify(await ui.drawn({ in: 'snowman' }))).toBe(first)
+  await ui.unmount()
+})

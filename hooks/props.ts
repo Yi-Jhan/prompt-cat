@@ -22,6 +22,9 @@ export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | '
 /** What the snow is handed: its field's seed, and whether it may fall in steps. */
 export type SnowProps = Pick<Kept, 'terrain' | 'idle'>
 
+/** What the snowman is handed: the seed of the field it stands in. */
+export type SnowmanProps = Pick<Kept, 'terrain'>
+
 export const CAT_DEFAULTS: CatProps = {
   busy: false,
   done: 0,
@@ -36,6 +39,10 @@ export const CAT_DEFAULTS: CatProps = {
 export const SNOW_DEFAULTS: SnowProps = {
   terrain: 0,
   idle: false,
+}
+
+export const SNOWMAN_DEFAULTS: SnowmanProps = {
+  terrain: 0,
 }
 
 /** Props as handed over, each key kept where it has its default's type. */

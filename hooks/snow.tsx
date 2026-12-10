@@ -1,6 +1,7 @@
 import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
 
-import { PH, PW, SEAM, SNOW_EDGE, SNOW_FIELD, SNOW_TAPER, clamp, round } from './geometry'
+import { fieldDepth, hash } from './field'
+import { PH, PW, SEAM, SNOW_EDGE, SNOW_FIELD, round } from './geometry'
 import type { Run } from './geometry'
 import { SNOW_DEFAULTS, propsOf } from './props'
 import { MAX_ROWS, REGION_ROWS } from './region'
@@ -18,9 +19,6 @@ const TICK_MS = 100
 // Asleep with nobody near, the snow is redrawn once in this many ticks.
 const IDLE_EVERY = 4
 
-// The field's depth in sprite pixels: its drifts lie between these.
-const SNOW_MIN = 3
-const SNOW_MAX = 8
 // The white along its top, in sprite pixels.
 const SNOW_CREST = 1
 // The field is drawn finer than a sprite pixel, and each of its pixels on an
@@ -53,50 +51,6 @@ const MAX_FLAKES = 350
 const CREST = '#ffffff'
 const FAR = '#a9bcd6'
 const NEAR = '#c6d5e9'
-
-// A number in [0, 1) from two whole numbers, the same every time.
-function hash(a: number, b: number): number {
-  let n = Math.imul(a + 1, 374761393) ^ Math.imul(b + 1, 668265263)
-  n = Math.imul(n ^ (n >>> 13), 1274126177)
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296
-}
-
-// A terrain's waves: each a length (sprite pixels to a radian), a height and
-// a phase. A long swell with a shorter one riding it, and nothing shorter:
-// the field is smooth. All from the seed, so a seed is a terrain.
-type Wave = readonly [length: number, height: number, phase: number]
-let wavesSeed = -1
-let waves: readonly Wave[] = []
-function wavesOf(seed: number): readonly Wave[] {
-  if (seed === wavesSeed) return waves
-  wavesSeed = seed
-  waves = [
-    [26 + hash(seed, 1) * 16, 1.2 + hash(seed, 2) * 0.6, hash(seed, 3) * 6.28],
-    [11 + hash(seed, 4) * 7, 0.4 + hash(seed, 5) * 0.4, hash(seed, 6) * 6.28],
-  ]
-  return waves
-}
-
-// The field's depth in sprite pixels, at a sprite pixel across.
-function snowDepth(x: number, seed: number): number {
-  let depth = (SNOW_MIN + SNOW_MAX) / 2
-  for (const [length, height, phase] of wavesOf(seed)) depth += Math.sin(x / length + phase) * height
-  return clamp(depth, SNOW_MIN, SNOW_MAX)
-}
-
-// How much of the field stands at a column across a region so many columns
-// wide: none past its ends, rising on a quarter circle over the taper, all of
-// it between.
-function snowBank(column: number, columns: number): number {
-  const e = clamp(Math.min(column - SNOW_EDGE, columns - SNOW_EDGE - column) / SNOW_TAPER, 0, 1)
-  return Math.sqrt(1 - (1 - e) * (1 - e))
-}
-
-// The field's depth in sprite pixels, at a sprite pixel across a region so
-// many columns wide, its ends sloping away.
-function fieldDepth(x: number, seed: number, columns: number): number {
-  return snowDepth(x, seed) * snowBank(x * PW, columns)
-}
 
 type Rect = Run<string>
 
