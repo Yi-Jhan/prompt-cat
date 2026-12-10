@@ -1,6 +1,6 @@
 {
   "name": "prompt-cat",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "description": "輸入框上的小黑貓：眼睛跟著滑鼠，追毛線球、讓你摸摸、撲雷射筆和蝴蝶，還會陪 Claude 一起工作，冬天有雪景和雪人，偶爾下雨，十二月戴聖誕帽",
   "types": "./types/index.d.ts"
 }

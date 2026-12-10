@@ -36,7 +36,8 @@ export const SKIES: Readonly<Record<number, readonly [snow: number, rain: number
 }
 
 // What a conversation's lot is drawn with, beside its seed: the snow field
-// takes the numbers below it (field.ts).
+// takes the numbers below it (field.ts), and the snowman's place the one
+// above (snowman.tsx).
 const LOT = 7
 // How many seeds there are to draw from.
 const SEEDS = 2_000_000_000

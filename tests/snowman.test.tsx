@@ -186,3 +186,39 @@ test('the flakes falling never redraw the snowman', { timeoutMs: 60_000 }, async
   expect(JSON.stringify(await ui.drawn({ in: 'snowman' }))).toBe(first)
   await ui.unmount()
 })
+
+// ---------------------------------------------------------------------------
+// Its place is its own: not drawn with the lot the sky is.
+// ---------------------------------------------------------------------------
+
+// How far along its stretch, 0.68 to 0.88 of the way across, each snowman of
+// a dozen snowy conversations stood, and of a dozen clear winter ones.
+const WIDE = 260
+const along: Record<'snow' | 'clear', number[]> = { snow: [], clear: [] }
+for (const sky of ['snow', 'clear'] as const) {
+  for (let i = 0; i < 12; i++) {
+    test(`where the snowman stands in ${sky} conversation ${i + 1}`, async ($, on) => {
+      mock.clock(on, { now: when(sky, 1796860800000 + i * 3_600_000) })
+      on('session.start', (_, e) => ({ cwd: e.cwd }))
+      await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+      const ui = await $.ui.mount(beside(WIDE))
+      await resizeAll(ui, WIDE)
+      await ui.advance(300)
+      const body = of(await manOf(ui), COLORS.H)
+      const left = Math.min(...body.map(b => b.props?.left ?? 0))
+      const right = Math.max(...body.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0)))
+      along[sky].push(((left + right) / 2 - WIDE * 0.68) / (WIDE * 0.2))
+      await ui.unmount()
+    })
+  }
+}
+
+test('whatever the sky, the snowman may stand anywhere along its stretch', () => {
+  // The sky is snowy on the lower six tenths of its lot and clear in winter
+  // on the upper quarter: drawn with the same lot, a snowman stood in the
+  // left of its stretch whenever it snowed and at its right end in the thaw.
+  expect(along.snow.length).toBe(12)
+  expect(along.clear.length).toBe(12)
+  expect(Math.max(...along.snow)).toBeGreaterThan(0.7)
+  expect(Math.min(...along.clear)).toBeLessThan(0.6)
+})

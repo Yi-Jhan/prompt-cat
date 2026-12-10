@@ -24,6 +24,11 @@ const SNOWMAN_SINK = 3
 // the right, off the middle of the box, and short of the field's end.
 const SNOWMAN_FROM = 0.68
 const SNOWMAN_TO = 0.88
+// What its place is drawn with, beside the field's seed: a number of its
+// own. The field takes 1 to 6 (field.ts) and the sky's lot 7 (weather.ts);
+// drawn with the lot, it stood in the left of its stretch whenever it snowed
+// and at the right end of it in the thaw.
+const PLACE = 8
 
 // Where it stands over a region so many columns wide: its box's left edge in
 // columns and its foot's height in rows; null where the region has no room
@@ -38,7 +43,7 @@ function placeOf(seed: number, columns: number, isSettled: boolean): { left: num
   if (most < least) return null
   const first = clamp(columns * SNOWMAN_FROM, least, most)
   const last = clamp(columns * SNOWMAN_TO, first, most)
-  const middle = first + hash(seed, 7) * (last - first)
+  const middle = first + hash(seed, PLACE) * (last - first)
   // On whole sprite pixels, as the cat's own are.
   const left = Math.round((middle - half) / PW) * PW
   // The field under it, at its lowest: it stands in the snow, not over a dip.
