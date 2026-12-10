@@ -19,7 +19,7 @@ import {
   propBoxes,
 } from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
-import { LEAF, PH, PLANTED, leafFoot, leafTop, plantedFoot, plantedTop } from '../hooks/geometry'
+import { LEAF, LEAF_DIP, PH, PLANTED, leafFoot, leafTop, plantedFoot, plantedTop, tipDip } from '../hooks/geometry'
 import { REGION_ROWS } from '../hooks/region'
 import { MAX_PRINTS } from '../hooks/sim'
 
@@ -493,7 +493,7 @@ test('the leaf is a wide oval over the head, wider than it and leaning away from
     expect(Math.abs(px(rows - bottom - 1) - LEAF.tipUp)).toBeLessThan(1.5)
     expect(LEAF.tipX).toBeGreaterThan(LEAF.cx + 0.7 * LEAF.rx)
     // Rain pooled on it.
-    expect(f.g.flat().filter(c => c === 'w').length).toBeGreaterThan(10)
+    expect(f.g.flat().filter(c => c === 'w').length).toBeGreaterThan(5)
     // Over the head all of it is clear of the skull, and it is out past the
     // head on both sides.
     const over = green.filter(p => Math.abs(px(p[0]) - f.eye[0]) < 8)
@@ -589,6 +589,38 @@ test('asleep in the rain the leaf is stuck in the ground by its rump and bent ov
   const w = right.f.g[0]!.length
   expect(Math.abs(turned.left - (w - 1 - right.right))).toBeLessThanOrEqual(1)
   expect(Math.abs(turned.right - (w - 1 - right.left))).toBeLessThanOrEqual(1)
+})
+
+test('the rain pooled on the leaf is more by stages; tipped to pour, the leaf is lower at its tip and where it was at its stalk, the pool run down towards the tip, the frame no bigger than the engine draws', () => {
+  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: 2, ...over }, false)
+  type Frame = ReturnType<typeof held>
+  const cells = (f: Frame, code: string) =>
+    f.g.flatMap((row, y) => row.flatMap((c, x) => (c === code ? [{ x: x / f.res + f.dx, up: (f.g.length - 1 - y) / f.res }] : [])))
+  const mean = (all: number[]) => all.reduce((a, b) => a + b, 0) / all.length
+  // More of it, a stage at a time; a little from the first.
+  const water = ([0, 1, 2, 3] as const).map(pool => cells(held({ pool }), 'w').length)
+  expect(water[0]!).toBeGreaterThan(3)
+  water.forEach((n, i) => i > 0 && expect(n).toBeGreaterThan(water[i - 1]! + 3))
+
+  const level = held({ pool: 3 })
+  const column = (f: Frame, x: number) => cells(f, 'g').filter(c => Math.abs(c.x - x) < 0.5).map(c => c.up)
+  const stalkEnd = LEAF.cx - 0.9 * LEAF.rx
+  const tipEnd = LEAF.cx + 0.8 * LEAF.rx
+  for (const pour of [1, 2] as const) {
+    const f = held({ pool: 3, pour })
+    const dip = LEAF_DIP[pour]
+    // Where it was at the stalk's end, and lower towards the tip by what geometry.ts says.
+    expect(Math.abs(Math.max(...column(f, stalkEnd)) - Math.max(...column(level, stalkEnd)))).toBeLessThan(1)
+    const lower = Math.max(...column(level, tipEnd)) - Math.max(...column(f, tipEnd))
+    expect(Math.abs(lower - dip * 0.9)).toBeLessThan(1)
+    expect(Math.abs(tipDip(dip) - dip * ((LEAF.tipX - LEAF.cx) / LEAF.rx + 1) * 0.5)).toBeLessThan(1e-9)
+    // The pool is run down the leaf, towards its tip: further over than on its way.
+    expect(mean(cells(f, 'w').map(c => c.x))).toBeGreaterThan(mean(cells(level, 'w').map(c => c.x)) + (pour === 1 ? 2 : 6))
+    for (const hat of [false, true]) expect(boxesWithin(held({ pool: 3, pour, hat }), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+  }
+  for (const hat of [false, true]) expect(boxesWithin(held({ pool: 3, hat }), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+  // Tipped back up with the pool off it: no streak, only the little left.
+  expect(cells(held({ pool: 0, pour: 1 }), 'w').length).toBeLessThanOrEqual(water[0]! + 2)
 })
 
 test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {

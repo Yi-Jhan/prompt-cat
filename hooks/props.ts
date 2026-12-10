@@ -27,7 +27,7 @@ export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | '
 export type SnowProps = Pick<Kept, 'terrain' | 'thaw' | 'idle'>
 
 /** What the rain is handed: whether it may fall in steps, and where the cat's leaf is for its drops to end on (-1: none), which way the cat faces under it, and whether the leaf is stuck in the ground over it. */
-export type RainProps = Pick<Kept, 'idle' | 'shelter' | 'facing' | 'planted'>
+export type RainProps = Pick<Kept, 'idle' | 'shelter' | 'facing' | 'planted' | 'dip'>
 
 /** What the snowman is handed: the seed of the field it stands in, and whether that has settled. */
 export type SnowmanProps = Pick<Kept, 'terrain' | 'thaw'>
@@ -56,6 +56,7 @@ export const RAIN_DEFAULTS: RainProps = {
   shelter: -1,
   facing: 1,
   planted: false,
+  dip: 0,
 }
 
 export const SNOWMAN_DEFAULTS: SnowmanProps = {

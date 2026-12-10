@@ -72,13 +72,14 @@ function splash(x: number, age: number, base = 0): Wet[] {
 // drop slants, so it is over the leaf a little to the right of where it
 // would have landed. planted: the leaf is stuck in the ground over the cat
 // as it sleeps (PLANTED): the other way round, its stalk on the cat's right
-// as it faces right, and lower.
-export function roofAt(landing: number, shelter: number, facing = 1, planted = false): number {
+// as it faces right, and lower. dip: held up and tipped to pour, its tip end
+// that much lower.
+export function roofAt(landing: number, shelter: number, facing = 1, planted = false, dip = 0): number {
   if (shelter < 0) return -1
   const crown = planted ? LEAF.up - PLANTED.drop : LEAF.up
   const off = ((landing + crown * PH * SLANT - shelter) / (LEAF.rx * PW)) * (facing < 0 ? -1 : 1)
   if (Math.abs(off) >= 1) return -1
-  return Math.round(planted ? plantedTop(off) : leafTop(off)) * PH
+  return Math.round(planted ? plantedTop(off) : leafTop(off, dip)) * PH
 }
 
 // The rain runs off the tip of a leaf stuck in the ground: a drop every so
@@ -124,7 +125,7 @@ function tipDrip(t: number, columns: number, shelter: number, facing: number): W
 // round, which comes when it would have. facing: which way the cat under it
 // faces, 1 right or -1 left; planted: the leaf is stuck in the ground over it, not held up, and the rain
 // runs off its tip.
-export function rainAt(t: number, columns: number, rows: number, shelter = -1, facing = 1, planted = false): Wet[] {
+export function rainAt(t: number, columns: number, rows: number, shelter = -1, facing = 1, planted = false, dip = 0): Wet[] {
   const out: Wet[] = []
   // Only over the message box: none lands past its sides.
   const room = columns - 2 * SNOW_EDGE
@@ -140,7 +141,7 @@ export function rainAt(t: number, columns: number, rows: number, shelter = -1, f
     const lap = Math.floor(begun / cycle)
     const age = begun - lap * cycle
     const landing = across(SNOW_EDGE + hash(i, 5 + lap) * room)
-    const roof = roofAt(landing, shelter, facing, planted)
+    const roof = roofAt(landing, shelter, facing, planted, dip)
     if (roof >= 0) {
       // On the leaf: it lands sooner, and higher.
       const hit = Math.ceil((RAIN_TOP - roof) / speed)
@@ -180,7 +181,7 @@ const rain: ClientModule<RainProps, Fall> = (props, surface) => {
   // Placed up from the region's bottom edge, which stays put as the region
   // grows or shrinks. Far drops first, the near ones and their splashes over
   // them. The cat is drawn over all of it, by its own Client.
-  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing, latest.planted)
+  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing, latest.planted, latest.dip)
   const box = (b: Wet) => (
     <Box
       position="absolute"

@@ -47,7 +47,8 @@ export const rowsFor = (needs: RegionNeeds): number =>
   )
 
 /** The cat's word, as it is posted. shelter: the middle of its leaf (column), or -1 with none over it; facing: which way the cat faces; planted: the leaf is stuck in the ground over it, asleep, not held up. */
-export const ask = (rows: number, idle: boolean, shelter = -1, facing: 1 | -1 = 1, planted = false): CatMessage => ({ rows, idle, shelter, facing, planted })
+// dip: the leaf it holds is tipped to pour off the rain pooled on it, its tip end that much lower (sprite pixels).
+export const ask = (rows: number, idle: boolean, shelter = -1, facing: 1 | -1 = 1, planted = false, dip = 0): CatMessage => ({ rows, idle, shelter, facing, planted, dip })
 
 /**
  * The rows a posted message asks for, whole and within what the region may
@@ -87,4 +88,11 @@ export const plantedOf = (data: unknown): boolean | undefined => {
   if (typeof data !== 'object' || data === null) return undefined
   const { planted } = data as { planted?: unknown }
   return typeof planted === 'boolean' ? planted : undefined
+}
+
+/** How far a posted message says the held leaf is tipped, or undefined where it does not say. */
+export const dipOf = (data: unknown): number | undefined => {
+  if (typeof data !== 'object' || data === null) return undefined
+  const { dip } = data as { dip?: unknown }
+  return typeof dip === 'number' && Number.isFinite(dip) ? dip : undefined
 }

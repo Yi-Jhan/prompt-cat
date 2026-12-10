@@ -1,6 +1,6 @@
 import type { ClientPointerEvent } from 'claude-code'
 
-import { PLANTED, LEAF, PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round } from './geometry'
+import { LEAF_DIP, PLANTED, LEAF, PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round, tipDip } from './geometry'
 import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 import type { CatMessage } from '../types'
 import type { CatProps } from './props'
@@ -378,6 +378,17 @@ export const LEAF_BEAD = [6, 3] as const
 // Under its leaf it watches one drop in so many, the first of them the
 // first: its eyes on the bead as it gathers, and after it as it falls.
 export const LEAF_WATCH = 3
+// Held up, rain pools on the leaf: more of it, held up so long in all, sit
+// after sit; and brimming, it is poured off when held up this long.
+export const POOL_AT = [60, 130, 200] as const
+export const POOL_FULL = 240
+// Pouring it off: the leaf's tip is this long on its way down, this long
+// down, and as long on its way back up as down; and down, the rain runs off
+// it, a drop every so often.
+export const POUR_OVER = 2
+export const POUR_HOLD = 10
+export const POUR_EVERY = 2
+export const POUR_TICKS = POUR_OVER * 2 + POUR_HOLD
 export const SHED_FLING = 2
 export const FLING_OUT = 0.3
 export const FLING_UP = 0.1
@@ -475,6 +486,7 @@ export function createCat(env: CatEnv): Cat {
   let saidShelter = -1
   let saidFacing: 1 | -1 = 1
   let saidPlanted = false
+  let saidDip = 0
 
   // A press on empty space, until it is let go (a ball) or dragged (a dot).
   let press: { x: number; y: number } | null = null
@@ -512,6 +524,10 @@ export function createCat(env: CatEnv): Cat {
   let dripT = 0
   // The drops that have run off the leaf since it was taken up.
   let leafDrips = 0
+  // How long the leaf has been held up since the rain on it was last poured
+  // off, and how far into pouring it off the cat is, or -1.
+  let poolT = 0
+  let pourT = -1
   let dripSide: 1 | -1 = 1
   /** Ticks it has sat in the rain, this time. */
   let leafT = 0
@@ -712,9 +728,11 @@ export function createCat(env: CatEnv): Cat {
   // Sitting in the rain, the leaf it holds over itself: none at first, then
   // on its way up, then up; and down again in time for what it does next,
   // or for falling asleep, which it does when it would have.
+  // How long it will sit yet, before it does something else or sleeps.
+  const sitLeft = () => Math.min(sim.idle, env.props().busy ? Infinity : sleepAfter() - sim.quiet)
   const leafStage = (): 0 | 1 | 2 => {
     if (sim.pose !== 'sit' || leafT < LEAF_AFTER) return 0
-    const left = Math.min(sim.idle, env.props().busy ? Infinity : sleepAfter() - sim.quiet)
+    const left = sitLeft()
     if (left <= 1) return 0
     return leafT < LEAF_AFTER + LEAF_RISE || left <= 1 + LEAF_RISE ? 1 : 2
   }
@@ -723,6 +741,9 @@ export function createCat(env: CatEnv): Cat {
   // (column), or -1. Held up over it as it sits, or stuck in the ground over it as it sleeps.
   // Asleep in the rain, the leaf is stuck in the ground by it, bent over it.
   const isCovered = () => sim.pose === 'sleep' && isRainy()
+  const poolStage = () => POOL_AT.filter(t => poolT >= t).length as 0 | 1 | 2 | 3
+  // Tipping the leaf: on its way over, over, on its way back.
+  const pourStage = (): 0 | 1 | 2 => (pourT < 0 ? 0 : pourT < POUR_OVER || pourT >= POUR_OVER + POUR_HOLD ? 1 : 2)
   const shelter = () => {
     const cx = leafStage() === 2 ? LEAF.cx : isCovered() ? PLANTED.cx : -1
     return cx < 0 ? -1 : round(round(sim.x) + (sim.facing === 1 ? cx : CW - cx) * PW)
@@ -735,21 +756,45 @@ export function createCat(env: CatEnv): Cat {
   // wetter and its head does not drip: the rain runs off the leaf's edge.
   const stepWet = () => {
     leafT = isRaining() && sim.pose === 'sit' ? leafT + 1 : 0
-    if (shown.leaf !== 2) leafDrips = 0
+    if (shown.leaf !== 2) {
+      leafDrips = 0
+      // Taken down as it was being poured, what was on it is off it.
+      if (pourT >= 0) poolT = 0
+      pourT = -1
+    }
     if (!isRaining()) {
       wetT = 0
+      poolT = 0
       return
     }
     if (shown.leaf === 2) {
+      const drop = (lower: number) =>
+        clumps.push({ x: shown.x + (shown.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW, y: (LEAF.tipUp - lower - 2) * PH, vx: 0, vy: 0, size: 2 })
+      if (pourT >= 0) {
+        // Tipped over, the pool runs off the tip, lower as it is.
+        const down = pourT - POUR_OVER
+        if (down >= 0 && down < POUR_HOLD && down % POUR_EVERY === 0) drop(tipDip(LEAF_DIP[2]))
+        if (++pourT < POUR_TICKS) return
+        pourT = -1
+        poolT = 0
+        return
+      }
+      poolT++
       if (++dripT < LEAF_DRIP) return
       dripT = 0
       leafDrips++
       // From where the bead hung, full, under the leaf's corner.
-      clumps.push({ x: shown.x + (shown.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW, y: (LEAF.tipUp - 2) * PH, vx: 0, vy: 0, size: 2 })
+      drop(0)
+      // Brimming, and time yet to sit: it tips the leaf, once that drop is off it.
+      if (poolT >= POOL_FULL && sitLeft() > POUR_TICKS + LEAF_RISE + 2) pourT = 0
       return
     }
-    // Under the leaf stuck in the ground over it, it gets no wetter either.
-    if (shown.leaf === 3) return
+    // Under the leaf stuck in the ground over it, it gets no wetter either,
+    // and that is another leaf: nothing pooled on it.
+    if (shown.leaf === 3) {
+      poolT = 0
+      return
+    }
     if (!isSoaked()) wetT++
     const stage = wetStage()
     if (stage === 0 || POSES[sim.pose].isDormant || !bearsSnow(shown)) {
@@ -1106,14 +1151,17 @@ export function createCat(env: CatEnv): Cat {
     // Which way it faces is said only under a leaf, which leans by it.
     const isTurned = under >= 0 && sim.facing !== saidFacing
     const planted = isCovered()
-    if (rows === askedRows && idle === saidIdle && under === saidShelter && planted === saidPlanted && !isTurned && !isDue) return
+    // How far the leaf it holds is tipped: the rain's drops end on it as it is.
+    const dip = under >= 0 && !planted ? LEAF_DIP[pourStage()] : 0
+    if (rows === askedRows && idle === saidIdle && under === saidShelter && planted === saidPlanted && dip === saidDip && !isTurned && !isDue) return
     askedRows = rows
     saidIdle = idle
     saidShelter = under
     saidFacing = sim.facing
     saidPlanted = planted
+    saidDip = dip
     askedAt = now
-    env.tell(ask(rows, idle, under, sim.facing, planted))
+    env.tell(ask(rows, idle, under, sim.facing, planted, dip))
   }
 
   // Held by the scruff: the scruff at the hand, the feet no lower than the
@@ -1725,14 +1773,21 @@ export function createCat(env: CatEnv): Cat {
         }
       },
       // In the rain, under its leaf, ducked a little; and at the leaf's low
-      // corner the drop that is gathering to fall, hung under it. One drop
+      // corner the drop that is gathering to fall, hung under it. The rain
+      // pools on the leaf, and brimming, the cat tips the leaf and pours it
+      // off the tip: in the time it sits, none of its own. One drop
       // in so many it watches, unless it is watching the pointer: up at the
       // bead as it gathers, on the leaf's low side, and after it as it falls.
       view: v => {
         const leaf = leafStage()
         if (leaf === 0) return v
-        const held = { ...v, leaf, headDy: leaf === 2 ? 2 : 0 }
+        const pour = leaf === 2 ? pourStage() : 0
+        // Tipped back up, the pool is off it.
+        const pool = pourT >= POUR_OVER + POUR_HOLD ? 0 : poolStage()
+        const held = { ...v, leaf, headDy: leaf === 2 ? 2 : 0, pool, pour }
         if (leaf !== 2) return held
+        // Pouring, it looks up at the leaf's low side, where the rain runs off.
+        if (pour !== 0) return isLooking() ? held : { ...held, ox: v.facing, oy: -1 }
         const tip = v.x + (v.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW
         const isWatched = (n: number) => n >= 0 && n % LEAF_WATCH === 0
         const isBead = dripT >= LEAF_DRIP - LEAF_BEAD[0]

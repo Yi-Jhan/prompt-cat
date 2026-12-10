@@ -39,13 +39,21 @@ export const SNOW_FIELD = '#d3dfee'
 export const LEAF = { cx: 26, rx: 22, ry: 5.2, up: 40.4, lean: 3, droop: 4, tipX: 44.6, tipUp: 32.3 } as const
 // The line through its middle, and half its height, `off` of the way from its
 // middle to a side (-1 the stalk's side, 1 the tip).
-const leafMid = (off: number) => LEAF.up - LEAF.lean * off - LEAF.droop * Math.pow(Math.max(0, off), 2)
+// dip: tipped to pour the rain off it, how much lower its tip end is; the
+// stalk's end stays where it is.
+const leafMid = (off: number, dip = 0) => LEAF.up - LEAF.lean * off - LEAF.droop * Math.pow(Math.max(0, off), 2) - (dip * (off + 1)) / 2
 // Narrower toward the tip, and the tip blunt: a rounded end, not a point.
 const leafSpan = (off: number) => LEAF.ry * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(off), off > 0 ? 3 : 2))) * (off > 0 ? 1 - 0.35 * off * off : 1)
 /** How high the leaf's far edge, its top as it is seen, is over the ground there: a fold in it, toward the stalk. */
-export const leafTop = (off: number) => leafMid(off) + leafSpan(off) * (1 - 0.28 * Math.exp(-Math.pow((off + 0.42) / 0.07, 2)))
+export const leafTop = (off: number, dip = 0) => leafMid(off, dip) + leafSpan(off) * (1 - 0.28 * Math.exp(-Math.pow((off + 0.42) / 0.07, 2)))
 /** How high its near edge, the lower as it is seen, is over the ground there: three lobes of it. */
-export const leafFoot = (off: number) => leafMid(off) - leafSpan(off) * (0.72 + 0.4 * Math.abs(Math.sin(Math.PI * (1.5 * off + 0.25))))
+export const leafFoot = (off: number, dip = 0) => leafMid(off, dip) - leafSpan(off) * (0.72 + 0.4 * Math.abs(Math.sin(Math.PI * (1.5 * off + 0.25))))
+
+// Tipped to pour off the rain pooled on it, how much lower the leaf's tip
+// end is (sprite pixels): not tipped, on its way over or back, and over.
+export const LEAF_DIP = [0, 2, 4] as const
+/** How much lower the place under its tip is, the leaf's tip end that much lower. */
+export const tipDip = (dip: number) => (dip * ((LEAF.tipX - LEAF.cx) / LEAF.rx + 1)) / 2
 
 // The same leaf as the cat sleeps in the rain: stuck in the ground by its
 // rump, its stalk standing, and bent over all of the cat, its tip hanging
@@ -54,9 +62,9 @@ export const leafFoot = (off: number) => leafMid(off) - leafSpan(off) * (0.72 + 
 // drop: how much lower it is than held up; tipX, tipUp: under its tip.
 export const PLANTED = { cx: 25, drop: 6, tipX: 25 - (LEAF.tipX - LEAF.cx), tipUp: LEAF.tipUp - 6 } as const
 /** How high the planted leaf's top is over the ground, `off` of the way from its middle to an end (-1 its tip, 1 its stalk). */
-export const plantedTop = (off: number) => leafTop(-off) - PLANTED.drop
+export const plantedTop = (off: number) => leafTop(-off, 0) - PLANTED.drop
 /** How high its near edge is over the ground there. */
-export const plantedFoot = (off: number) => leafFoot(-off) - PLANTED.drop
+export const plantedFoot = (off: number) => leafFoot(-off, 0) - PLANTED.drop
 
 // What each box runs past its size, so boxes that meet leave no gap where
 // their edges are rounded (to 0.001 here, then to the screen's pixels). Kept

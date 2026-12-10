@@ -4,7 +4,7 @@ import type { ClientPointerType } from 'claude-code'
 import type { CatMessage } from '../types'
 import type { View } from '../hooks/frame'
 import { CAP_STAGES, CW } from '../hooks/frame'
-import { LEAF, PH, PLANTED, PW } from '../hooks/geometry'
+import { LEAF, LEAF_DIP, PH, PLANTED, PW, tipDip } from '../hooks/geometry'
 import {
   CAP_AT,
   CAP_HOLD,
@@ -16,6 +16,12 @@ import {
   LEAF_RISE,
   LEAF_WATCH,
   MAX_PRINTS,
+  POOL_AT,
+  POOL_FULL,
+  POUR_EVERY,
+  POUR_HOLD,
+  POUR_OVER,
+  POUR_TICKS,
   PRINT_EDGE,
   PRINT_FILL,
   PRINT_THIN,
@@ -100,11 +106,11 @@ test('three quick clicks bring up the big face, and the region grows for it', ()
   for (let i = 0; i < 3; i++) c.click(...c.onCat())
   c.run(1)
   expect(c.view().face).toBeGreaterThanOrEqual(0)
-  expect(c.told).toContainEqual({ rows: 7, idle: false, shelter: -1, facing: 1, planted: false })
+  expect(c.told).toContainEqual({ rows: 7, idle: false, shelter: -1, facing: 1, planted: false, dip: 0 })
   // It goes again, and so does the room it took.
   c.run(120)
   expect(c.view().face).toBe(-1)
-  expect(c.told[c.told.length - 1]).toEqual({ rows: 3, idle: false, shelter: -1, facing: 1, planted: false })
+  expect(c.told[c.told.length - 1]).toEqual({ rows: 3, idle: false, shelter: -1, facing: 1, planted: false, dip: 0 })
 })
 
 test('a click on empty space drops a ball, and it runs for it', () => {
@@ -892,6 +898,63 @@ test('in the rain it is sleepier: quiet two minutes it sleeps, where under a cle
   for (let i = 0; i < 2_600; i++) {
     busy.cat.tick()
     expect(busy.cat.pose()).not.toBe('sleep')
+  }
+})
+
+test('held up, rain pools on the leaf, more of it sit after sit; brimming, the cat tips the leaf and pours it off the tip in the time it sits, looking up at it, and says how far the leaf is tipped', () => {
+  const { c, ticks, step, stepUntil } = rained({ busy: true })
+  expect(stepUntil(() => c.view().pour !== 0)).toBe(true)
+  const start = ticks.length - 1
+  // Until then, held up: more and more, a stage at a time, each when the leaf has been up so long in all.
+  const held = ticks.slice(0, start).filter(t => t.v.leaf === 2)
+  const pools = held.map(t => t.v.pool)
+  expect(ticks.slice(0, start).every(t => t.v.pour === 0)).toBe(true)
+  expect(pools.every((pool, i) => i === 0 || pool === pools[i - 1] || pool === pools[i - 1]! + 1)).toBe(true)
+  POOL_AT.forEach((at, i) => expect(Math.abs(pools.indexOf((i + 1) as 1 | 2 | 3) - at)).toBeLessThanOrEqual(2))
+  expect(held.length).toBeGreaterThanOrEqual(POOL_FULL - 2)
+  expect(held.length).toBeLessThan(POOL_FULL + LEAF_DRIP + 2)
+  // Not all in one sit: the leaf was down between, and what was on it was kept.
+  const firstUp = ticks.findIndex(t => t.v.leaf === 2)
+  expect(ticks.slice(firstUp, start).some(t => t.pose !== 'sit')).toBe(true)
+
+  step(POUR_TICKS + 40)
+  const v = ticks[start]!.v
+  const tip = v.x + (v.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW
+  const pour = ticks.slice(start, start + POUR_TICKS)
+  // On its way over, over, and on its way back: sat the while, the leaf up.
+  const over = Array.from({ length: POUR_OVER }, () => 1)
+  expect(pour.map(t => t.v.pour)).toEqual([...over, ...Array.from({ length: POUR_HOLD }, () => 2), ...over])
+  expect(pour.every(t => t.pose === 'sit' && t.v.leaf === 2)).toBe(true)
+  // The pool is on it until it is tipped back, and then off it.
+  expect(pour.map(t => t.v.pool)).toEqual([...Array.from({ length: POUR_OVER + POUR_HOLD }, () => 3), ...over.map(() => 0)])
+  // Its eyes up at the leaf's low side.
+  expect(pour.every(t => t.v.ox === v.facing && t.v.oy === -1)).toBe(true)
+  // No bead hangs under the tip, and what runs off it comes from the tip as low as it is.
+  const atTip = (t: { v: View }) => t.v.clumps.filter(d => Math.abs(d.x + (d.size * PW) / 2 - tip) < PW)
+  const low = (LEAF.tipUp - tipDip(LEAF_DIP[2]) - 2) * PH
+  const poured = pour.slice(POUR_OVER + 2)
+  expect(poured.every(t => atTip(t).every(d => d.y <= low + 0.005))).toBe(true)
+  expect(Math.max(...poured.map(t => atTip(t).length))).toBeGreaterThanOrEqual(3)
+  expect(POUR_HOLD / POUR_EVERY).toBeGreaterThanOrEqual(3)
+  // Said: tipped part way, tipped, part way, and level again.
+  const dips = c.told.map(m => m.dip).filter((dip, i, all) => i === 0 || dip !== all[i - 1])
+  expect(dips).toEqual([0, LEAF_DIP[1], LEAF_DIP[2], LEAF_DIP[1], 0])
+  // And then it is as it was, a little on it, and more to come.
+  const after = ticks.slice(start + POUR_TICKS)
+  expect(after.every(t => t.v.pour === 0)).toBe(true)
+  expect(after[0]!.v.pool).toBe(0)
+  expect(after.filter(t => t.v.leaf === 2).every(t => t.v.pool === 0)).toBe(true)
+})
+
+test('under a clear sky or in the snow nothing pools and nothing is poured: no leaf is up', () => {
+  for (const props of [{ busy: true }, { busy: true, snow: true }] as const) {
+    const c = aCat()
+    c.setProps(props)
+    for (let i = 0; i < 3_000; i++) {
+      c.cat.tick()
+      expect(c.view().pour).toBe(0)
+      expect(c.view().pool).toBe(0)
+    }
   }
 })
 

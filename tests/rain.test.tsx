@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { COLORS } from '../hooks/frame'
-import { LEAF, PH, PLANTED, PW, leafFoot, leafTop } from '../hooks/geometry'
+import { LEAF, LEAF_DIP, PH, PLANTED, PW, leafFoot, leafTop } from '../hooks/geometry'
 import { rainAt, roofAt, TIP_BEAD, TIP_DRIP } from '../hooks/rain'
 import { when } from './sky'
 
@@ -188,11 +188,11 @@ test('asleep with nobody near, the rain falls in steps of two ticks, and never r
 // rows.
 const OFFS = Array.from({ length: 81 }, (_, i) => (i - 40) / 40)
 const HALF = LEAF.rx * PW
-const CREST = Math.max(...OFFS.map(leafTop)) * PH
+const CREST = Math.max(...OFFS.map(off => leafTop(off))) * PH
 const ENDS = (LEAF.up - LEAF.lean - LEAF.droop) * PH
-const OVERHEAD = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.5).map(leafTop)) * PH
-const UNDERSIDE = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.45).map(leafFoot)) * PH
-const FLOOR = Math.min(...OFFS.map(leafFoot)) * PH
+const OVERHEAD = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.5).map(off => leafTop(off))) * PH
+const UNDERSIDE = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.45).map(off => leafFoot(off))) * PH
+const FLOOR = Math.min(...OFFS.map(off => leafFoot(off))) * PH
 
 test('with the cat\'s leaf up the rain that comes down on it ends there, a near drop with its splash; the rest falls as it did', () => {
   const columns = 120
@@ -248,6 +248,23 @@ test('the leaf leans away from its stalk: the rain ends lower on the side the ca
   expect(Math.abs(high - stalk)).toBeLessThan(PH)
   // As wide either way, and no leaf at -1.
   expect(roofAt(60, -1)).toBe(-1)
+})
+
+test('tipped to pour, the leaf the rain ends on is where it was at its stalk and lower towards its tip, whichever way the cat faces', () => {
+  const leaf = 60
+  const scan = (facing: 1 | -1, dip: number) => Array.from({ length: 400 }, (_, i) => roofAt(56 + i * 0.02, leaf, facing, false, dip))
+  for (const facing of [1, -1] as const) {
+    const level = scan(facing, 0)
+    const tipped = scan(facing, LEAF_DIP[2])
+    // As wide as it was, and nowhere higher.
+    expect(tipped.map(y => y >= 0)).toEqual(level.map(y => y >= 0))
+    const under = level.flatMap((y, i) => (y >= 0 ? [i] : []))
+    expect(under.length).toBeGreaterThan(200)
+    expect(under.every(i => tipped[i]! <= level[i]! + 1e-9)).toBe(true)
+    const [stalk, tip] = facing === 1 ? [under[0]!, under[under.length - 1]!] : [under[under.length - 1]!, under[0]!]
+    expect(level[stalk]! - tipped[stalk]!).toBeLessThan(PH * 1.01)
+    expect(level[tip]! - tipped[tip]!).toBeGreaterThan(PH * (LEAF_DIP[2] - 1.01))
+  }
 })
 
 test('stuck in the ground over a sleeping cat the leaf is lower and the other way round: the rain ends on it, none falls on the cat, and it runs off the tip', () => {

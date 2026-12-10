@@ -1,4 +1,4 @@
-import { CELL_ASPECT, LEAF, PLANTED, SNOW_FIELD, clamp, leafFoot, leafTop, mergeRuns, plantedFoot, plantedTop } from './geometry'
+import { CELL_ASPECT, LEAF, LEAF_DIP, PLANTED, SNOW_FIELD, clamp, leafFoot, leafTop, mergeRuns, plantedFoot, plantedTop } from './geometry'
 import type { Run } from './geometry'
 
 // How the cat looks: its shapes, each pose and prop drawn onto a grid of
@@ -712,6 +712,10 @@ export type View = {
   clumps: { x: number; y: number; size: 1 | 2 }[]
   /** In the rain, its leaf: 0 none; sitting, 1 on its way up or down, 2 up over it; 3 asleep, stuck in the ground and bent over it. */
   leaf: 0 | 1 | 2 | 3
+  /** The rain pooled on the leaf it holds up: 0 a little, to 3 brimming. */
+  pool: 0 | 1 | 2 | 3
+  /** Tipping the leaf to pour that off: 0 not, 1 on its way over or back, 2 over. */
+  pour: 0 | 1 | 2
 }
 
 export const INITIAL_VIEW: View = {
@@ -750,6 +754,8 @@ export const INITIAL_VIEW: View = {
   prints: [],
   clumps: [],
   leaf: 0,
+  pool: 0,
+  pour: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +771,9 @@ const VEINS: readonly (readonly [number, 1 | -1])[] = [[-0.97, 1], [0.97, -1], [
 
 // Half the stalk's thickness (sprite pixels).
 const STALK = 1
+// The rain pooled on the leaf, by how much there is: half its width and half
+// its height as it is seen.
+const POOLS: readonly (readonly [number, number])[] = [[1.5, 0.7], [2.8, 1.1], [4.2, 1.6], [5.6, 2]]
 
 // The leaf a sitting cat holds over itself in the rain, like an umbrella: a
 // big leaf on a slender stalk, the stalk in both paws before its chest and up
@@ -776,7 +785,7 @@ const STALK = 1
 // edge beside its head. No rim round it: it is not black. Drawn once the
 // head is, hat and all: where they meet, the leaf and its stalk are over the
 // hat.
-function leaf(g: Canvas, stage: 1 | 2) {
+function leaf(g: Canvas, stage: 1 | 2, pool: number, pour: number) {
   // The paws that hold it, the near one over the stalk and the far one under.
   const paws = () => {
     limb(g, [27.5, 33.5], [22.6, 30.6], 2)
@@ -791,19 +800,32 @@ function leaf(g: Canvas, stage: 1 | 2) {
   }
   const { cx, rx } = LEAF
   const off = (px: number) => (px - cx) / rx
+  // Tipped to pour, its tip end is lower.
+  const dip = LEAF_DIP[pour] ?? 0
+  const top = (along: number) => CH - leafTop(along, dip)
+  const foot = (along: number) => CH - leafFoot(along, dip)
   // The stalk first: the leaf lies over where it comes up under it. All
   // but straight, a slight bow in it, close by the side of the head.
   // Just outside the head's rim: over the end of a hat's brim, all of it.
   path(g, bowed([20.8, 33.5], [13.6, 27], [11.2, 10], [16.5, 1.5]), STALK, 'r')
-  const box = [cx - rx, CH - LEAF.up - LEAF.ry - LEAF.lean - 1, cx + rx, CH - LEAF.up + LEAF.lean + LEAF.droop + 2] as const
-  paint(g, box, (px, py) => Math.abs(off(px)) < 1 && CH - py <= leafTop(off(px)) && CH - py >= leafFoot(off(px)), 'g')
-  const hub: Point = [cx - 2.5, CH - (leafTop(-0.11) + leafFoot(-0.11)) / 2 - 0.6]
+  const box = [cx - rx, CH - LEAF.up - LEAF.ry - LEAF.lean - 1, cx + rx, CH - LEAF.up + LEAF.lean + LEAF.droop + dip + 2] as const
+  paint(g, box, (px, py) => Math.abs(off(px)) < 1 && py >= top(off(px)) && py <= foot(off(px)), 'g')
+  const middle = (along: number): Point => [cx + along * rx, (top(along) + foot(along)) / 2]
+  const hub: Point = [cx - 2.5, middle(-0.11)[1] - 0.6]
   for (const [along, edge] of VEINS) {
-    capsule(g, hub, [cx + along * rx, CH - (edge === 1 ? leafTop(along) : leafFoot(along))], 0.3, 'r', 'g')
+    capsule(g, hub, [cx + along * rx, edge === 1 ? top(along) : foot(along)], 0.3, 'r', 'g')
   }
-  // Rain pooled where the veins meet, a glint on it.
-  ellipse(g, hub[0] + 2.6, hub[1] - 0.2, 4.2, 1.6, 'w', 'g')
-  ellipse(g, hub[0] + 1.4, hub[1] - 0.7, 1.1, 0.45, 'H', 'w')
+  // Rain pooled where the veins meet, a glint on it: more of it the longer
+  // the leaf has been up (POOLS). Tipped, it runs down the leaf to its tip
+  // and off, a streak: part way there on the way over, and at the tip once
+  // over; what is left behind is little.
+  const [rx0, ry0] = (pour === 0 ? POOLS[pool] : null) ?? POOLS[0]!
+  ellipse(g, hub[0] + 2.6, hub[1] - 0.2, rx0, ry0, 'w', 'g')
+  if (pour === 0 && pool > 0) ellipse(g, hub[0] + 2.6 - rx0 * 0.3, hub[1] - 0.2 - ry0 * 0.3, rx0 * 0.26, ry0 * 0.3, 'H', 'w')
+  if (pour !== 0 && pool > 0) {
+    const [from, to] = pour === 1 ? [0.08, 0.5] : [0.45, 0.93]
+    capsule(g, middle(from), middle(to), pour === 1 ? 1.5 : 1.1, 'w', 'g')
+  }
   paws()
 }
 
@@ -871,7 +893,7 @@ function sit({ g, v, ox }: PoseArgs): Point {
       limb(g, [21.5, 29], [15.5 + v.pawT * 1.5, 20.5], 2.1)
       break
     default:
-      if (v.leaf !== 0) leaf(g, v.leaf)
+      if (v.leaf === 1 || v.leaf === 2) leaf(g, v.leaf, v.pool, v.pour)
       break
   }
   return [hx, hy]
