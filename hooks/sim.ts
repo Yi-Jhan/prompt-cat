@@ -1,0 +1,1791 @@
+import type { ClientPointerEvent } from 'claude-code'
+
+import { PH, PW, clamp, round } from './geometry'
+import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
+import type { CatMessage } from '../types'
+import {
+  BALL,
+  CH,
+  CW,
+  DOT,
+  DUST_SIZES,
+  DW,
+  FACE_TICKS,
+  FH,
+  FLY_H,
+  FLY_W,
+  FPH,
+  FPW,
+  FW,
+  GALLOP,
+  HANG_H,
+  HEART_LIFE,
+  HW,
+  INITIAL_VIEW,
+  SCRUFF_X,
+  SCRUFF_Y,
+  STAR,
+  STAR_LIFE,
+  TICK_MS,
+  at,
+  frameOf,
+} from './frame'
+import type { Point, View } from './frame'
+
+// How the cat behaves: what it does on each tick and with the pointer, and
+// what it asks of the region. It reaches where it runs only through its
+// env: the surface adapter (cat.tsx) in the app, plain values in a test.
+
+// ---------------------------------------------------------------------------
+// Behaviour.
+// ---------------------------------------------------------------------------
+
+export type CatProps = {
+  busy: boolean
+  done: number
+  /** Main-loop tools that change things, running now. */
+  typing: number
+  /** Counts of main-loop tool errors, and of test runs passed and failed. */
+  oops: number
+  pass: number
+  fail: number
+  /** Winter: the cat sits in a snow field, drawn under it (snow.tsx). */
+  snow: boolean
+}
+
+export type Pose =
+  | 'sit'
+  | 'lick'
+  | 'bob'
+  | 'stretch'
+  | 'walk'
+  | 'stand'
+  | 'yarn'
+  | 'peek'
+  | 'wave'
+  | 'sleep'
+  | 'wake'
+  // Petting: purring where it sits, or after a long pet now and then a
+  // grumpy tail flick before it walks off.
+  | 'pet'
+  | 'flick'
+  // The laser dot: after it while it shows, then a look round for it.
+  | 'laser'
+  | 'search'
+  // A butterfly visiting.
+  | 'bug'
+  // Claude at work: at the laptop, startled by an error, a spin for passing
+  // tests.
+  | 'type'
+  | 'startle'
+  | 'spin'
+  // Picked up by the scruff and dragged; let go, it falls, lands squashed
+  // flat and shakes its fur out.
+  | 'carry'
+  | 'drop'
+  | 'land'
+  | 'shake'
+
+export type Sim = {
+  x: number
+  facing: 1 | -1
+  pose: Pose
+  t: number
+  dur: number
+  clock: number
+  idle: number
+  blink: number
+  blinkIn: number
+  ox: number
+  oy: number
+  lookHold: number
+  target: number
+  seed: number
+  quiet: number
+}
+
+export type Yarn = {
+  ballX: number
+  /** Height of the ball's bottom above the prompt's edge, in rows. */
+  ballY: number
+  v: number
+  vy: number
+  spin: number
+  bounces: number
+  bats: number
+  phase: 'fall' | 'bat' | 'roll'
+  pt: number
+  isMoving: boolean
+  /** Dropped by a click: the cat runs for it and nothing else interrupts. */
+  isThrown: boolean
+}
+
+/**
+ * The laser dot, while the pointer is held down after a drag from empty
+ * space, and the cat's chase of it: run up, stalk, leap, pin or miss.
+ */
+export type Laser = {
+  /** The dot's centre: columns across, rows above the prompt's edge. */
+  x: number
+  y: number
+  /** Held down still; once let go the dot is gone and a leap finishes. */
+  isOn: boolean
+  /** watch: only following it with its eyes (a butterfly out of play). */
+  phase: 'chase' | 'crouch' | 'leap' | 'pin' | 'miss' | 'watch'
+  pt: number
+  /** The leap: from and to (columns), and its height (rows). */
+  from: number
+  to: number
+  height: number
+  /** Where the stalk was aimed: the dot moving far off it calls it off. */
+  aim: number
+  /** Ticks before the next leap. */
+  cool: number
+  isRunning: boolean
+  isMoving: boolean
+}
+
+// A press on empty space turns into a drag past this far: a laser dot,
+// not a ball.
+export const DRAG_X = 1
+export const DRAG_Y = 0.5
+// Where the fore paws come down, in the sprite's pixels from its left.
+export const LASER_PAW = 46
+// Further than this (columns), it runs; nearer, it stalks and leaps.
+export const LEAP_MAX = 6
+export const CROUCH_TICKS = 8
+export const LEAP_TICKS = 4
+export const LEAP_COOL = 5
+export const MISS_TICKS = 6
+export const SEARCH_TICKS = 15
+// The dot is caught if it lies this near the paws (columns) and this low.
+export const PIN_NEAR = 1.2
+export const GROUND_DOT = 0.6
+// How high the fore paws reach mid-leap, standing (rows), and the most a
+// leap rises.
+export const PAW_ROWS = 0.83
+export const REACH = 1
+
+/**
+ * A butterfly visiting: it plays round the cat, which stalks and leaps at it;
+ * caught, it slips out from under the paws; or it rests on a sleeping cat's
+ * head. Then it flies off.
+ */
+export type Fly = {
+  /** Centre: columns across, rows above the prompt's edge. */
+  x: number
+  y: number
+  /** The height it drifts toward. */
+  baseY: number
+  vx: 1 | -1
+  t: number
+  /**
+   * play: fluttering round the cat. dodge: up out of reach of a leap that
+   * misses. held: still in the air under a leap that will catch it. caught:
+   * under the paws. toPerch, perch: to and on a sleeping cat's head. leave:
+   * off the side.
+   */
+  phase: 'play' | 'dodge' | 'held' | 'caught' | 'toPerch' | 'perch' | 'leave'
+  pt: number
+  hover: number
+  pounces: number
+  /** Ticks it has played near the cat: its stay counts from arriving. */
+  stay: number
+}
+
+export const FLY_SPEED = 0.3
+// Further than this from the cat (columns), it comes at twice the speed.
+export const FLY_FAR = 7
+// A stalk of a butterfly holds while it drifts this far (columns) from the aim.
+export const FLY_AIM = 3
+export const FLY_LEAVE_SPEED = 0.5
+// Ticks it plays before leaving, leaps it waits out, the share of leaps
+// that catch it.
+export const FLY_STAY = 150
+export const FLY_POUNCES = 3
+export const FLY_CATCH = 0.4
+// Columns away within which the cat goes after it.
+export const FLY_NOTICE = 15
+export const FLY_HELD = 10
+export const FLY_DODGE = 15
+export const FLY_PERCH = 45
+// A visit to a sleeping cat, per tick asleep: about one in five minutes.
+export const SLEEP_FLY_CHANCE = 1 / 3000
+
+// Claude at work. The laptop stays out this long after the last tool that
+// changes things; a startle, then none for a while (failing tests aside);
+// a spin for passing tests.
+export const TYPING_LINGER = 30
+// Fur on end and ears flat this long (ticks), then a shake of the head.
+export const STARTLE_SHOCK = 9
+export const STARTLE_TICKS = STARTLE_SHOCK + 3
+export const STARTLE_COOL = 300
+export const SPIN_TICKS = 15
+// What the laptop takes over: the cat's own idle doings while Claude works.
+export const TYPE_OVER = new Set<Pose>(['sit', 'lick', 'bob', 'walk', 'stand', 'stretch', 'peek', 'yarn', 'bug'])
+// While the person plays with it, pets it or it sleeps, work goes unremarked.
+export const NO_REACT = new Set<Pose>(['pet', 'flick', 'sleep', 'wake', 'search', 'laser', 'carry', 'drop', 'land', 'shake'])
+
+// A press on the cat dragged this far picks it up by the scruff; less is a click.
+export const CARRY_X = 0.6
+export const CARRY_Y = 0.3
+// The swing as it is carried, a damped pendulum about the scruff: the pull
+// back to hanging straight, the damping, how hard the hand's moves (columns a
+// tick) push it, and the most it swings (radians, about 23°). Moved steadily
+// it leans back from the way it goes.
+export const SWING_PULL = 0.3
+export const SWING_DAMP = 0.2
+export const SWING_PUSH = 0.1
+export const SWING_MAX = 0.4
+// Swings shown in steps this fine (radians).
+export const SWING_STEP = 0.04
+// The tail swings after the body, looser: the same, for the tail's angle, and
+// how far its tip goes (sprite pixels for each radian it trails, and at most).
+export const TAIL_PULL = 0.3
+export const TAIL_DAMP = 0.1
+export const TAIL_PUSH = 0.08
+export const TAIL_REACH = 10
+export const TAIL_MAX = 5
+// Let go: it hangs on a moment as it starts to drop, then falls (rows a tick,
+// a tick) with its legs out, lands squashed flat, shakes its fur out (the
+// shake, then a pleased squint), then stays where it was put a while before
+// wandering again.
+export const LET_GO_TICKS = 2
+export const FALL = 0.1
+export const LAND_TICKS = 3
+export const SHAKE_FUR_TICKS = 7
+export const SHAKE_TICKS = SHAKE_FUR_TICKS + 3
+// How far the body sways in the shake (columns) and the head the other way.
+export const SHAKE_SWAY = 0.15
+export const SHAKE_HEAD = 1.5
+export const PUT_DOWN_IDLE: [number, number] = [200, 400]
+// The region is made tall for carrying while the pointer is over the cat, and
+// this long after (ticks): the desktop does not resize it mid-drag, so it has
+// to be tall before the press.
+export const READY_TICKS = 10
+
+export const NEAR = 12
+export const RUN_STEP = 1.2
+export const WALK_STEP = 0.2
+export const GRAVITY = 0.06
+export const BOUNCE = 0.45
+export const ROLL = 0.3
+export const SLEEP_TICKS = 1800
+export const CLICK_WAIT = 4
+export const HAPPY_TICKS = 5
+export const EYE_ROWS = 1.4
+export const MID = (CW / 2) * PW
+export const PAW_TIP = 44
+// Petting. A stroke is the pointer turning back over the cat after moving
+// at least this far one way (columns across, rows up and down); this many
+// turns within the window, and the cat is being petted until a short while
+// after the last turn.
+export const STROKE_X = 0.3
+export const STROKE_Y = 0.15
+export const STROKE_TURNS = 3
+export const STROKE_WINDOW = 15
+export const PET_HOLD = 12
+// Petted this long without a break: it purrs on, or now and then is fed up.
+export const PET_LONG = 60
+export const PURR_ON_CHANCE = 0.7
+// Fed up: a tail flick, a walk off, then only flicks for this long.
+export const FLICK_TICKS = 12
+export const GRUMPY_TICKS = 100
+// A heart every so many ticks: sitting, asleep.
+export const HEART_EVERY = 7
+export const SLEEP_HEART_EVERY = 14
+export const TWITCH_TICKS = 3
+// While the cat needs a taller region it asks again this often (ticks).
+export const RENEW_TICKS = RENEW_MS / TICK_MS
+export const TAIL_SEQ = [0, 1, 1, 0, -1, -1]
+export const BOB = [0, 1, 1, 0, 0, -1, -1, 0]
+
+export const clampUnit = (n: number) => clamp(n, -1, 1)
+
+
+/** What the cat's behaviour needs from where it runs. */
+export type CatEnv = {
+  /** The region, in cells. */
+  size(): { columns: number; rows: number }
+  /** The viewer asks for less motion. */
+  isMotionReduced(): boolean
+  /** What Claude is up to, as the hooks module last said. */
+  props(): CatProps
+  /** The cat as it should be drawn now. */
+  show(view: View): void
+  /** A word for the hooks module: the rows the region needs, and whether the cat is idle. */
+  tell(message: CatMessage): void
+  /** Where its random choices start from. */
+  seed?: number
+}
+
+/** The cat's behaviour: moved on a tick at a time, and told of the pointer. */
+export type Cat = {
+  tick(): void
+  pointer(e: ClientPointerEvent): void
+  /** What it is doing now. */
+  pose(): Pose
+}
+
+// Where its random choices start from, unless told otherwise.
+const SEED = 20261208
+
+export function createCat(env: CatEnv): Cat {
+  const sim: Sim = {
+    x: 0,
+    facing: 1,
+    pose: 'sit',
+    t: 0,
+    dur: 0,
+    clock: 0,
+    idle: 80,
+    blink: 0,
+    blinkIn: 30,
+    ox: 0,
+    oy: 0,
+    lookHold: 0,
+    target: 0,
+    seed: env.seed ?? SEED,
+    quiet: 0,
+  }
+  let last = ''
+  let shown: View = INITIAL_VIEW
+  let pointerX: number | null = null
+  let yarnState: Yarn | null = null
+  /** Dust puffs: centre column, rise in rows, ticks lived (below 0: not yet). */
+  let dust: { x: number; y: number; age: number; drift: number }[] = []
+  let faceT = -1
+  let happyT = 0
+  let clicks = 0
+  let clickWait = 0
+  let lastDone = env.props().done
+  let lastOops = env.props().oops
+  let lastPass = env.props().pass
+  let lastFail = env.props().fail
+  let typingHold = 0
+  let startleCool = 0
+  /** Stars from a happy spin: centre column, rows up, velocity, ticks lived. */
+  let stars: { x: number; y: number; vx: number; vy: number; age: number }[] = []
+  let wasBusy = env.props().busy
+
+  // Petting. now: ticks since start, for timing strokes.
+  let now = 0
+  let strokeTurns: number[] = []
+  let lastPx: number | null = null
+  let lastPy = 0
+  let legX = 0
+  let legY = 0
+  let petHold = 0
+  let petT = 0
+  let grumpyT = 0
+  let flickT = 0
+  let twitchT = 0
+  let wasNear = false
+  /** Hearts: centre column, bottom in rows, ticks lived, wobble phase. */
+  let hearts: { x: number; y: number; age: number; phase: number }[] = []
+  // The rows last asked of the region, the tick they were asked at, and
+  // whether the cat was last said to be idle.
+  let askedRows = REGION_ROWS
+  let askedAt = 0
+  let saidIdle = false
+
+  // A press on empty space, until it is let go (a ball) or dragged (a dot).
+  let press: { x: number; y: number } | null = null
+  let laser: Laser | null = null
+  /** Rows the cat is off the ground mid-leap. */
+  let lift = 0
+  let fly: Fly | null = null
+  /** The cat's stalk of the butterfly. */
+  let hunt: Laser | null = null
+  // A press on the cat, until it is dragged far enough to pick it up.
+  let grab: { x: number; y: number } | null = null
+  // Held by the scruff: the hand (columns across, rows above the prompt's
+  // edge) and the swing at the feet with its speed.
+  // ta and tva: the tail's own angle and speed.
+  let carry: { x: number; h: number; lastX: number; a: number; va: number; ta: number; tva: number } | null = null
+  // Falling once let go: rows above the edge, and speed.
+  let fallLift = 0
+  let fallVy = 0
+  // Ticks the region stays ready to carry: the pointer was over the cat.
+  let readyT = 0
+
+  const rand = () => {
+    sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
+    return sim.seed / 4294967296
+  }
+  const between = (a: number, b: number) => a + Math.floor(rand() * (b - a + 1))
+  const room = () => Math.max(0, env.size().columns - CW * PW)
+  const ballRoom = () => Math.max(0, env.size().columns - BALL * PW)
+  const rows = () => env.size().rows || REGION_ROWS
+  const isLooking = () => sim.lookHold > 0 || pointerX !== null
+
+  // Where the ball sits against the batting paw, and the reverse.
+  const ballAtPaw = (x: number, dir: 1 | -1) => (dir === 1 ? x + PAW_TIP * PW : x + (CW - PAW_TIP - BALL) * PW)
+  const catForBall = (ballX: number, dir: 1 | -1) =>
+    dir === 1 ? ballX - PAW_TIP * PW : ballX - (CW - PAW_TIP - BALL) * PW
+  const ballSide = (y: Yarn): 1 | -1 => (y.ballX + (BALL * PW) / 2 >= sim.x + MID ? 1 : -1)
+
+  // Duck behind the prompt's edge, peek over it looking both ways, climb out.
+  const peekView = (v: View): View => {
+    const t = sim.t
+    const look = (ox: number): View => ({
+      ...v,
+      kind: 'peek',
+      ox: isLooking() ? v.ox : ox,
+      oy: isLooking() ? v.oy : 0,
+    })
+    if (t <= 5) return { ...v, sink: t * 8 }
+    if (t <= 14) return { ...v, sink: CH }
+    if (t <= 20) return { ...look(0), peekY: (20 - t) * 4 }
+    if (t <= 28) return look(-1)
+    if (t <= 36) return look(1)
+    if (t <= 40) return look(0)
+    return { ...v, sink: Math.max(0, (46 - t) * 3) }
+  }
+
+  // Pupils on the ball, as seen on screen.
+  const eyesOnBall = (y: Yarn) => {
+    const dx = y.ballX + (BALL * PW) / 2 - (sim.x + MID)
+    const height = y.ballY + (BALL * PH) / 2
+    return {
+      ox: Math.abs(dx) < 0.6 ? 0 : Math.sign(dx),
+      oy: height > EYE_ROWS + 0.4 ? -1 : height < EYE_ROWS - 0.4 ? 1 : 0,
+    }
+  }
+
+  // Pupils on a spot (columns across, rows up), as seen on screen.
+  const eyesOn = (x: number, height: number) => {
+    const dx = x - (sim.x + MID)
+    return {
+      ox: Math.abs(dx) < 0.6 ? 0 : Math.sign(dx),
+      oy: height > EYE_ROWS + 0.4 ? -1 : height < EYE_ROWS - 0.4 ? 1 : 0,
+    }
+  }
+
+  // A stalk, of the laser dot or a butterfly: running or edging up, the
+  // crouch, the leap, pinning it.
+  const stalkView = (v: View, l: Laser): View => {
+    const t = sim.t
+    switch (l.phase) {
+      case 'leap':
+        return { ...v, kind: 'run', legs: 2, lift: round(lift) }
+      case 'crouch':
+        // The rump wiggles, the tail tip twitches.
+        return { ...v, kind: 'crouch', pawT: Math.floor(l.pt / 2) % 2, tail: sim.clock % 2 === 0 ? 1 : -1 }
+      case 'pin':
+        // Looking down at the paws, in front of it.
+        return { ...v, kind: 'pin', ox: sim.facing, oy: 1 }
+      case 'miss':
+      case 'watch':
+        return v
+      default:
+        if (l.isRunning) return { ...v, kind: 'run', legs: t % 4 }
+        if (l.isMoving) return { ...v, kind: 'side', turn: 0.6, legs: Math.floor(t / 2) % 4 }
+        return v
+    }
+  }
+
+  const poseView = (v: View): View => {
+    const t = sim.t
+    switch (sim.pose) {
+      case 'bob':
+        return { ...v, headDx: BOB[Math.floor(t / 2) % BOB.length] ?? 0 }
+      case 'lick':
+        return { ...v, headDy: 1, eyes: 'happy', paw: 'lick', pawT: Math.floor(t / 4) % 2 }
+      case 'wave':
+        return { ...v, paw: 'wave', pawT: Math.floor(t / 2) % 2 }
+      case 'walk':
+        return { ...v, kind: 'side', turn: 0.6, legs: Math.floor(t / 2) % 4 }
+      case 'stand':
+        return { ...v, kind: 'side', turn: 0.1 }
+      case 'stretch':
+      case 'wake': {
+        const isBowing = t >= 3 && t < sim.dur - 3
+        return { ...v, kind: isBowing ? 'stretch' : 'side', turn: 0.3 }
+      }
+      case 'yarn': {
+        const y = yarnState
+        if (!y) return v
+        const look = eyesOnBall(y)
+        if (y.isMoving) {
+          // A thrown ball gets a gallop; following its own batted ball, a walk.
+          if (y.isThrown && y.bats === 0) return { ...v, ...look, kind: 'run', legs: t % 4 }
+          return { ...v, ...look, kind: 'side', turn: 0.6, legs: Math.floor(t / 2) % 4 }
+        }
+        const isBatting = y.phase === 'bat' && y.pt >= 2 && y.pt <= 4
+        return { ...v, ...look, kind: 'yarn', paw: isBatting ? 'bat' : 'none' }
+      }
+      case 'peek':
+        return peekView(v)
+      case 'sleep':
+        return {
+          ...v,
+          kind: 'sleep',
+          eyes: 'closed',
+          // Curled up, neither the tail nor where the eyes point is drawn:
+          // left to change, each would redraw the same picture.
+          tail: 0,
+          ox: 0,
+          oy: 0,
+          breath: env.isMotionReduced() ? 0 : Math.floor(sim.clock / 15) % 2,
+          isSmiling: petHold > 0,
+          isTwitching: twitchT > 0,
+        }
+      case 'pet': {
+        // Head tipped toward the hand, a purring shiver, a slow tail.
+        const lean = pointerX === null ? 0 : clampUnit((pointerX - (sim.x + MID)) / 3)
+        return {
+          ...v,
+          eyes: 'happy',
+          turn: round(lean * 0.35 * sim.facing),
+          headDx: round(lean * 1.5 * sim.facing + (sim.clock % 2)),
+          tail: TAIL_SEQ[Math.floor(sim.clock / 6) % TAIL_SEQ.length] ?? 0,
+        }
+      }
+      case 'laser':
+        return laser ? stalkView(v, laser) : v
+      case 'bug': {
+        const f = fly
+        if (!hunt || !f) return v
+        // Eyes on the butterfly, wherever the pointer is.
+        return stalkView({ ...v, ...eyesOn(f.x, f.y) }, hunt)
+      }
+      case 'type':
+        // Eyes down on the screen, paws taking turns, the glow now and then
+        // flickering.
+        return {
+          ...v,
+          kind: 'laptop',
+          ox: 0,
+          oy: 1,
+          pawT: Math.floor(t / 2) % 2,
+          legs: sim.clock % 23 < 2 ? 1 : 0,
+        }
+      case 'startle': {
+        // Up off the ground with its fur on end, then a shake of the head.
+        const isShocked = t < STARTLE_SHOCK
+        return {
+          ...v,
+          eyes: isShocked ? 'shock' : v.eyes,
+          isPuffed: isShocked,
+          lift: t < 5 ? round(0.5 * Math.sin((Math.PI * t) / 5)) : 0,
+          headDx: t >= STARTLE_SHOCK ?(t % 2 === 0 ? 1.5 : -1.5) : 0,
+        }
+      }
+      case 'spin': {
+        // Round once, hopping: front, side, back, the other side, front.
+        const lift = round(0.35 * Math.abs(Math.sin((Math.PI * t) / 3)))
+        switch (Math.min(4, Math.floor(t / 3))) {
+          case 1:
+            return { ...v, kind: 'side', facing: 1, turn: 0.6, lift, eyes: 'happy' }
+          case 2:
+            return { ...v, kind: 'back', lift }
+          case 3:
+            return { ...v, kind: 'side', facing: -1, turn: 0.6, lift, eyes: 'happy' }
+          default:
+            return { ...v, eyes: 'happy', lift }
+        }
+      }
+      case 'search': {
+        // Where did it go? A look one way, the other, and back.
+        const look = t < 5 ? -1 : t < 10 ? 1 : -1
+        return { ...v, ox: look, oy: 0, turn: round(look * 0.3 * sim.facing) }
+      }
+      case 'carry':
+        return carry
+          ? {
+              ...v,
+              kind: 'hang',
+              lift: round(carriedLift(carry)),
+              swing: env.isMotionReduced() ? 0 : round(Math.round(carry.a / SWING_STEP) * SWING_STEP),
+              // The tip, across the screen from the body's line, as drawn.
+              tail:
+                sim.facing *
+                clamp(Math.round(v.tail * 0.5 + (carry.ta - carry.a) * TAIL_REACH), -TAIL_MAX, TAIL_MAX),
+              ox: 0,
+              oy: 0,
+            }
+          : v
+      case 'drop':
+        return { ...v, kind: t < LET_GO_TICKS ? 'hang' : 'fall', lift: round(fallLift), ox: 0, oy: 0 }
+      case 'land':
+        return { ...v, kind: 'land', eyes: 'blink', ox: 0, oy: 0 }
+      case 'shake': {
+        if (t >= SHAKE_FUR_TICKS) return { ...v, eyes: 'happy' }
+        // Fur on end, the body swaying one way and the head the other.
+        const way = t % 2 === 0 ? 1 : -1
+        return {
+          ...v,
+          x: round(v.x + way * SHAKE_SWAY),
+          headDx: -way * SHAKE_HEAD,
+          tail: way * 2,
+          eyes: 'blink',
+          isPuffed: t < SHAKE_FUR_TICKS - 1,
+        }
+      }
+      default:
+        return v
+    }
+  }
+
+  // Bobbing as it flies, still where it rests; wings beating fast in the air,
+  // slowly at rest, folded under the paws.
+  const flyView = (f: Fly): NonNullable<View['fly']> => {
+    const isStill = f.phase === 'perch' || f.phase === 'held' || f.phase === 'caught'
+    const y = clamp(f.y + (isStill ? 0 : Math.sin(f.t * 0.6) * 0.25), 0.2, rows() - 0.2)
+    const isOpen = f.phase === 'caught' ? false : f.phase === 'perch' ? Math.floor(f.t / 4) % 2 === 0 : f.t % 2 === 0
+    return { x: round(f.x - (FLY_W * PW) / 2), y: round(y - (FLY_H * PH) / 2), isOpen }
+  }
+
+  const view = (): View => {
+    const busy = env.props().busy
+    const y = yarnState
+    const base: View = {
+      ...INITIAL_VIEW,
+      x: round(sim.x),
+      facing: sim.facing,
+      // Busy and not following the pointer: eyes up on the conversation.
+      ox: isLooking() ? sim.ox : 0,
+      oy: isLooking() ? sim.oy : busy ? -1 : 0,
+      tail: env.isMotionReduced()
+        ? 0
+        : (TAIL_SEQ[Math.floor(sim.clock / (busy ? 2 : 3)) % TAIL_SEQ.length] ?? 0),
+      eyes: sim.blink > 0 ? 'blink' : 'open',
+      ball: y ? { x: round(y.ballX), y: round(y.ballY), spin: round(y.spin) } : null,
+      dust: dust
+        .filter(d => d.age >= 0)
+        .map(d => ({ x: round(d.x - (DW * PW) / 2), y: round(d.y), s: d.age })),
+      hearts: hearts.map(h => ({
+        x: round(h.x + Math.sin(h.phase + h.age * 0.9) * 0.25 - (HW * PW) / 2),
+        y: round(h.y),
+        s: h.age,
+      })),
+      dot: laser?.isOn
+        ? {
+            x: round(clamp(laser.x, 0, env.size().columns) - (DOT * PW) / 2),
+            y: round(Math.max(0, laser.y - (DOT * PH) / 2)),
+            glow: sim.clock % 4 < 2,
+          }
+        : null,
+      fly: fly ? flyView(fly) : null,
+      stars: stars.map(st => ({
+        x: round(st.x - (STAR * PW) / 2),
+        y: round(Math.max(0, st.y - (STAR * PH) / 2)),
+        s: st.age,
+      })),
+      face: faceT,
+      snow: env.props().snow,
+    }
+    let v = poseView(base)
+    // Fed up: the tail lashes side to side.
+    if ((sim.pose === 'flick' || flickT > 0) && v.kind !== 'sleep') v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
+    // A click on the cat: a short, pleased squint over whatever it is doing.
+    return happyT > 0 && v.eyes !== 'closed' ? { ...v, eyes: 'happy' } : v
+  }
+
+  const push = () => {
+    const v = view()
+    const key = JSON.stringify(v)
+    if (key === last) return
+    last = key
+    shown = v
+    env.show(v)
+  }
+
+  const begin = (pose: Pose, dur: number) => {
+    if (pose !== 'yarn') yarnState = null
+    if (pose !== 'bug') hunt = null
+    if (pose !== 'laser' && pose !== 'bug') lift = 0
+    sim.pose = pose
+    sim.t = 0
+    sim.dur = dur
+  }
+
+  const settle = () => {
+    begin('sit', 0)
+    sim.idle = between(60, 150) * (env.props().busy ? 2 : 1)
+  }
+
+  const newYarn = (ballX: number, ballY: number, phase: Yarn['phase'], isThrown: boolean): Yarn => ({
+    ballX,
+    ballY,
+    v: 0,
+    vy: 0,
+    spin: 0,
+    bounces: 0,
+    bats: 0,
+    phase,
+    pt: 0,
+    isMoving: false,
+    isThrown,
+  })
+
+  const startYarn = () => {
+    const dir: 1 | -1 = sim.x < room() / 2 ? 1 : -1
+    sim.facing = dir
+    begin('yarn', 0)
+    yarnState = newYarn(ballAtPaw(sim.x, dir), 0, 'bat', false)
+  }
+
+  // A click on empty space: a ball drops from there and the cat runs for it.
+  // Not while it is held, falling or getting over the fall: it would leave
+  // that mid-air.
+  const throwBall = (px: number, py: number) => {
+    if (isHandled()) return
+    const x = clamp(px - (BALL * PW) / 2, 0, ballRoom())
+    const height = clamp(rows() - py - (BALL * PH) / 2, 0, Math.max(0, rows() - BALL * PH))
+    sim.quiet = 0
+    leaveFly()
+    begin('yarn', 0)
+    yarnState = newYarn(x, height, 'fall', true)
+    sim.facing = ballSide(yarnState)
+  }
+
+  const walkSomewhere = () => {
+    const space = room()
+    let target = rand() * space
+    if (Math.abs(target - sim.x) < 5) target = sim.x < space / 2 ? space : 0
+    sim.target = target
+    sim.facing = target > sim.x ? 1 : -1
+    begin('walk', 0)
+  }
+
+  const next = () => {
+    const r = rand()
+    const canWalk = room() > 6
+    if (env.props().busy) {
+      // Walking and the yarn ball are equally likely.
+      if (r < 0.325 && canWalk) walkSomewhere()
+      else if (r < 0.65) startYarn()
+      else if (r < 0.825) begin('lick', 32)
+      else begin('bob', 24)
+      return
+    }
+    // Walking and the yarn ball are equally likely; the rest, a butterfly
+    // among them, share what is left.
+    if (r < 0.32 && canWalk) {
+      walkSomewhere()
+    } else if (r < 0.38) {
+      begin('lick', 32)
+    } else if (r < 0.44) {
+      begin('bob', 24)
+    } else if (r < 0.5) {
+      sim.facing = rand() < 0.5 ? 1 : -1
+      begin('stretch', 26)
+    } else if (r < 0.56) {
+      begin('peek', 46)
+    } else if (r < 0.88) {
+      startYarn()
+    } else if (r < 0.94 && !fly) {
+      startBug()
+    } else {
+      sim.facing = rand() < 0.5 ? 1 : -1
+      begin('stretch', 26)
+    }
+  }
+
+  const wake = () => {
+    sim.quiet = 0
+    // It wakes with a stretch, whatever petting was going on as it slept.
+    petHold = 0
+    strokeTurns = []
+    // A butterfly resting on its head takes off.
+    leaveFly()
+    begin('wake', 22)
+  }
+
+  // Gravity and two shrinking bounces in the air; on the ground it rolls on
+  // and slows down, bouncing back off the ends.
+  const moveBall = (y: Yarn) => {
+    if (y.ballY > 0 || y.vy !== 0) {
+      y.vy += GRAVITY
+      y.ballY -= y.vy
+      y.spin += 0.25
+      if (y.ballY <= 0) {
+        y.ballY = 0
+        if (y.bounces < 2 && y.vy > 0.08) {
+          y.vy = -y.vy * BOUNCE
+          y.bounces++
+        } else {
+          y.vy = 0
+        }
+      }
+    }
+    if (y.phase === 'fall' && y.ballY === 0 && y.vy === 0) {
+      // Landed: roll on a little, away from the cat.
+      y.phase = 'roll'
+      y.v = ROLL * ballSide(y)
+    }
+    if (y.v !== 0) {
+      const hi = ballRoom()
+      y.ballX += y.v
+      y.spin += y.v * 2.5
+      y.v *= 0.86
+      if (y.ballX < 0 || y.ballX > hi) {
+        y.ballX = clamp(y.ballX, 0, hi)
+        y.v = -y.v * 0.5
+      }
+      if (Math.abs(y.v) < 0.03) y.v = 0
+    }
+  }
+
+  // The hind feet push off in the gallop's second frame: two puffs kick up
+  // behind them, the second a tick later and further back.
+  const kickDust = () => {
+    const footPx = GALLOP[1]!.feet[1][0]
+    const foot = sim.x + (sim.facing === 1 ? footPx : CW - footPx) * PW
+    const back = -sim.facing
+    dust.push({ x: foot, y: 0, age: 0, drift: 0.12 * back })
+    dust.push({ x: foot + 1.1 * back, y: 0.05, age: -1, drift: 0.18 * back })
+  }
+
+  // Puffs drift back and up a little, then are gone.
+  const stepDust = () => {
+    if (dust.length === 0) return
+    for (const d of dust) {
+      d.age++
+      if (d.age > 0) {
+        d.x += d.drift
+        d.y += 0.04
+      }
+    }
+    dust = dust.filter(d => d.age < DUST_SIZES.length)
+  }
+
+  const stepYarn = () => {
+    const y = yarnState
+    if (!y) return settle()
+    moveBall(y)
+    if (y.phase === 'bat') {
+      y.pt++
+      if (y.pt === 3) {
+        y.v = 0.55 * sim.facing
+        y.bats++
+      }
+      if (y.pt >= 6) y.phase = 'roll'
+      return
+    }
+    const dir = ballSide(y)
+    const want = clamp(catForBall(y.ballX, dir), 0, room())
+    const d = want - sim.x
+    const step = y.isThrown && y.bats === 0 ? RUN_STEP : WALK_STEP
+    if (Math.abs(d) > step) {
+      sim.facing = d > 0 ? 1 : -1
+      sim.x += step * sim.facing
+      y.isMoving = true
+      if (step === RUN_STEP && sim.t % 4 === 1) kickDust()
+      return
+    }
+    sim.x = want
+    y.isMoving = false
+    sim.facing = dir
+    if (y.phase === 'fall' || y.v !== 0) return
+    if (y.bats >= 3) return settle()
+    y.phase = 'bat'
+    y.pt = 0
+  }
+
+  const startFace = () => {
+    if (sim.pose === 'sleep') settle()
+    sim.quiet = 0
+    dust = []
+    hearts = []
+    petHold = 0
+    laser = null
+    press = null
+    lift = 0
+    fly = null
+    hunt = null
+    faceT = 0
+    tellRegion()
+  }
+
+  // A heart rises from the top of the head, wherever the head is.
+  const addHeart = () => {
+    const [ex, ey] = frameOf(shown, env.isMotionReduced()).eye
+    hearts.push({
+      x: shown.x + ex * PW + (rand() - 0.5) * 1.2,
+      y: Math.max(0, (CH - (ey - 9)) * PH),
+      age: 0,
+      phase: rand() * 6,
+    })
+  }
+
+  const stepHearts = () => {
+    if (hearts.length === 0) return
+    for (const h of hearts) {
+      h.age++
+      h.y += 0.1
+    }
+    hearts = hearts.filter(h => h.age < HEART_LIFE)
+  }
+
+  // The rows the cat needs now, for everything it is up to at once.
+  const neededRows = () => {
+    const isLeapingAt = (l: Laser | null) => l !== null && (l.phase === 'crouch' || l.phase === 'leap')
+    const isLeaping = isLeapingAt(laser) || isLeapingAt(hunt)
+    const isHopping = sim.pose === 'startle' || sim.pose === 'spin'
+    return rowsFor({
+      face: faceT >= 0,
+      // Carried or falling, it needs the room above the prompt; so it does
+      // while a press or the pointer over it may pick it up.
+      carry: carry !== null || sim.pose === 'drop' || grab !== null || readyT > 0,
+      // Hearts rise or petting may make more; a leap, a hop, stars.
+      tall: hearts.length > 0 || petHold > 0 || isLeaping || isHopping || stars.length > 0,
+    })
+  }
+
+  // Asleep with nobody near: nothing of the cat moves but its breath, and
+  // the snow may fall in steps.
+  const isIdle = () => sim.pose === 'sleep' && pointerX === null
+
+  // Tells the hooks module what it keeps for the cat, in one word (a second
+  // post in the same frame would replace the first): the rows the region
+  // needs, and whether the cat is idle. Once as either changes, and again
+  // now and then while the region needs more than its own rows: it goes
+  // back down on its own if the word stops.
+  const tellRegion = () => {
+    const rows = neededRows()
+    const idle = isIdle()
+    const isDue = rows > REGION_ROWS && now - askedAt >= RENEW_TICKS
+    if (rows === askedRows && idle === saidIdle && !isDue) return
+    askedRows = rows
+    saidIdle = idle
+    askedAt = now
+    env.tell(ask(rows, idle))
+  }
+
+  // Held by the scruff: the scruff at the hand, the feet no lower than the
+  // prompt's edge, the head no higher than the region's top.
+  // Feet no lower than the prompt's edge, the frame no higher than the region.
+  const carriedLift = (c: NonNullable<typeof carry>) =>
+    clamp(c.h - (HANG_H - SCRUFF_Y) * PH, 0, Math.max(0, rows() - HANG_H * PH))
+
+  const moveCarried = (px: number, py: number) => {
+    if (!carry) return
+    carry.x = px
+    carry.h = rows() - py
+    sim.x = clamp(px - SCRUFF_X * PW, 0, room())
+  }
+
+  // Picked up: whatever it was playing at stops, and it hangs from the hand.
+  const startCarry = (px: number, py: number) => {
+    grab = null
+    press = null
+    laser = null
+    clicks = 0
+    clickWait = 0
+    happyT = 0
+    petHold = 0
+    petT = 0
+    grumpyT = 0
+    flickT = 0
+    strokeTurns = []
+    lastPx = null
+    leaveFly()
+    sim.quiet = 0
+    sim.blink = 0
+    begin('carry', 0)
+    carry = { x: px, h: 0, lastX: px, a: 0, va: 0, ta: 0, tva: 0 }
+    moveCarried(px, py)
+    tellRegion()
+  }
+
+  // Put down where it is: a little stay before it wanders off again.
+  const putDown = () => {
+    settle()
+    sim.idle = between(...PUT_DOWN_IDLE)
+  }
+
+  // Let go: it falls from where it hung, or is simply set down.
+  const dropCarry = () => {
+    const c = carry
+    if (!c) return
+    carry = null
+    const height = carriedLift(c)
+    if (env.isMotionReduced()) return putDown()
+    // Set down on the ground: no fall, only the landing.
+    if (height <= 0) return begin('land', LAND_TICKS)
+    fallLift = height
+    fallVy = 0
+    begin('drop', 0)
+  }
+
+  // The swing: the hand's moves push the feet the other way, and they swing
+  // back and settle.
+  const stepCarry = () => {
+    const c = carry
+    if (!c) return settle()
+    // A fling counts no more than a brisk move.
+    const moved = clamp(c.x - c.lastX, -2, 2)
+    c.lastX = c.x
+    c.va = clamp(c.va - SWING_PULL * c.a - SWING_DAMP * c.va - SWING_PUSH * moved, -SWING_MAX, SWING_MAX)
+    const a = c.a + c.va
+    // Out as far as it goes: it stops there and swings back.
+    if (Math.abs(a) > SWING_MAX) c.va = 0
+    c.a = clamp(a, -SWING_MAX, SWING_MAX)
+    // The tail trails the body, and the hand's moves flick it too.
+    c.tva = clamp(c.tva - TAIL_PULL * (c.ta - c.a) - TAIL_DAMP * c.tva - TAIL_PUSH * moved, -1, 1)
+    const trail = c.ta + c.tva - c.a
+    const most = TAIL_MAX / TAIL_REACH
+    if (Math.abs(trail) > most) c.tva = 0
+    c.ta = c.a + clamp(trail, -most, most)
+  }
+
+  // Down, and on landing a puff of dust at each side of its feet.
+  const stepDrop = () => {
+    if (sim.t <= LET_GO_TICKS) return
+    fallVy += FALL
+    fallLift -= fallVy
+    if (fallLift > 0) return
+    fallLift = 0
+    for (const side of [-1, 1]) {
+      dust.push({ x: sim.x + (27 + side * 6) * PW, y: 0, age: 0, drift: 0.12 * side })
+    }
+    begin('land', LAND_TICKS)
+  }
+
+  // Fed up: off a few columns, away from the hand.
+  const walkAway = () => {
+    const away: 1 | -1 = pointerX !== null && pointerX > sim.x + MID ? -1 : 1
+    let target = clamp(sim.x + away * between(3, 6), 0, room())
+    if (Math.abs(target - sim.x) < 1) target = clamp(sim.x - away * between(3, 6), 0, room())
+    if (Math.abs(target - sim.x) < 1) return settle()
+    sim.target = target
+    sim.facing = target > sim.x ? 1 : -1
+    begin('walk', 0)
+  }
+
+  // A toy it is after: a thrown ball or the laser dot. Nothing else (petting,
+  // the wave on a long turn) interrupts that.
+  const isPlaying = () => yarnState?.isThrown === true || sim.pose === 'laser'
+
+  // Held, falling or getting over the fall: petting does not reach it, and
+  // no ball or dot takes it away.
+  const isHandled = () => sim.pose === 'carry' || sim.pose === 'drop' || sim.pose === 'land' || sim.pose === 'shake'
+  const canPet = () => !isPlaying() && !isHandled()
+
+  // Claude at work. Counters seen while the cat could not react are taken as
+  // read, so nothing old turns up later.
+  const syncWork = () => {
+    lastOops = env.props().oops
+    lastPass = env.props().pass
+    lastFail = env.props().fail
+    typingHold = 0
+    stars = []
+  }
+
+  const startle = () => {
+    startleCool = STARTLE_COOL
+    begin('startle', STARTLE_TICKS)
+  }
+
+  // Before the sleep branch, so counters move on even while it sleeps. What
+  // the person is doing with it comes first: those go unremarked, not queued.
+  const workStep = () => {
+    if (env.props().typing > 0) typingHold = TYPING_LINGER
+    else if (typingHold > 0) typingHold--
+    if (startleCool > 0) startleCool--
+    const canReact = !isPlaying() && !NO_REACT.has(sim.pose)
+    const isOops = env.props().oops > lastOops
+    const isPass = env.props().pass > lastPass
+    const isFail = env.props().fail > lastFail
+    lastOops = env.props().oops
+    lastPass = env.props().pass
+    lastFail = env.props().fail
+    if (!canReact) return
+    // Failing tests always startle; any other error, once in a while.
+    if (isFail || (isOops && startleCool === 0)) startle()
+    else if (isPass) begin('spin', SPIN_TICKS)
+    else if (typingHold > 0 && TYPE_OVER.has(sim.pose) && !(sim.pose === 'yarn' && yarnState?.isThrown)) {
+      sim.ox = 0
+      sim.oy = 0
+      sim.lookHold = 0
+      begin('type', 0)
+    }
+  }
+
+  // Stars thrown off by a happy spin, drifting out and falling back.
+  const addStars = () => {
+    const height = (CH * PH) / 2 + lift
+    for (const dir of [-1, 1]) {
+      stars.push({ x: sim.x + MID, y: height, vx: dir * (0.25 + rand() * 0.25), vy: 0.08 + rand() * 0.06, age: 0 })
+    }
+  }
+
+  const stepStars = () => {
+    if (stars.length === 0) return
+    for (const st of stars) {
+      st.age++
+      st.x += st.vx
+      st.y = Math.max(0, st.y + st.vy)
+      st.vy -= 0.01
+    }
+    // Off the region's edges, gone.
+    const half = (STAR * PW) / 2
+    stars = stars.filter(st => st.age < STAR_LIFE && st.x >= half && st.x <= env.size().columns - half)
+  }
+
+  // Where the fore paws come down, and where the cat stands to bring them
+  // down on a spot.
+  const pawX = () => sim.x + (sim.facing === 1 ? LASER_PAW : CW - LASER_PAW) * PW
+  const catForSpot = (x: number, dir: 1 | -1) => (dir === 1 ? x - LASER_PAW * PW : x - (CW - LASER_PAW) * PW)
+  const dotHeight = (py: number) => clamp(rows() - py, 0, rows())
+
+  const newStalk = (x: number, y: number): Laser => ({
+    x,
+    y,
+    isOn: true,
+    phase: 'chase',
+    pt: 0,
+    from: 0,
+    to: 0,
+    height: 0,
+    aim: 0,
+    cool: 0,
+    isRunning: false,
+    isMoving: false,
+  })
+
+  // Not while it is held, falling or getting over the fall, as for a ball.
+  const startLaser = (px: number, py: number) => {
+    if (isHandled()) return
+    sim.quiet = 0
+    petHold = 0
+    leaveFly()
+    // The ball goes; a sleeping cat is up and after it, no stretch.
+    begin('laser', 0)
+    laser = newStalk(px, dotHeight(py))
+  }
+
+  // Let go: the dot is gone. A leap in the air lands first.
+  const endLaser = () => {
+    if (laser) laser.isOn = false
+  }
+
+  const toSearch = () => {
+    laser = null
+    lift = 0
+    begin('search', SEARCH_TICKS)
+  }
+
+  const isOnPaws = (l: Laser) => Math.abs(l.x - pawX()) <= PIN_NEAR && l.y <= GROUND_DOT
+
+  // Leaps, the laser dot's and the butterfly's: up off the crouch toward
+  // where the paws should come down, an arc as high as the target needs.
+  const beginLeap = (l: Laser, want: number) => {
+    l.phase = 'leap'
+    l.pt = 0
+    l.from = sim.x
+    // Forward only: a spot just behind the paws is a leap straight up.
+    const reach = clamp(want - sim.x, -LEAP_MAX, LEAP_MAX)
+    l.to = Math.sign(reach) === -sim.facing ? sim.x : sim.x + reach
+    l.height = l.y <= GROUND_DOT ? 0.5 : clamp(l.y - PAW_ROWS, 0.3, REACH)
+  }
+
+  // One tick of a leap; true once it has landed.
+  const advanceLeap = (l: Laser): boolean => {
+    l.pt++
+    const u = Math.min(1, l.pt / LEAP_TICKS)
+    sim.x = l.from + (l.to - l.from) * u
+    lift = l.height * 4 * u * (1 - u)
+    if (u < 1) return false
+    lift = 0
+    l.cool = LEAP_COOL
+    l.pt = 0
+    return true
+  }
+
+  // Off the side, away from the cat: scared off, or done playing.
+  const leaveFly = () => {
+    const f = fly
+    if (!f || f.phase === 'leave') return
+    f.phase = 'leave'
+    f.pt = 0
+    f.vx = f.x < sim.x + MID ? -1 : 1
+  }
+
+  // Where a butterfly rests on a sleeping cat: on top of its head.
+  const perchSpot = (): Point => {
+    const [ex, ey] = frameOf(shown, env.isMotionReduced()).eye
+    return [shown.x + ex * PW, (CH - (ey - 8)) * PH + (FLY_H * PH) / 2]
+  }
+
+  const startBug = () => {
+    const isFromLeft = rand() < 0.5
+    fly = {
+      x: isFromLeft ? -1 : env.size().columns + 1,
+      y: 1.8,
+      baseY: 1 + rand() * 1.5,
+      vx: isFromLeft ? 1 : -1,
+      t: 0,
+      phase: 'play',
+      pt: 0,
+      hover: 0,
+      pounces: 0,
+      stay: 0,
+    }
+    begin('bug', 0)
+    hunt = newStalk(fly.x, fly.y)
+  }
+
+  const startPerch = () => {
+    // In from the nearer side, so it is not long on its way.
+    const isFromLeft = sim.x + MID < env.size().columns / 2
+    fly = {
+      x: isFromLeft ? -1 : env.size().columns + 1,
+      y: 2,
+      baseY: 2,
+      vx: isFromLeft ? 1 : -1,
+      t: 0,
+      phase: 'toPerch',
+      pt: 0,
+      hover: 0,
+      pounces: 0,
+      stay: 0,
+    }
+  }
+
+  // The butterfly's own flight, every tick it is here, whatever the cat does.
+  const stepFly = () => {
+    const f = fly
+    if (!f) return
+    f.t++
+    f.pt++
+    const catC = sim.x + MID
+    switch (f.phase) {
+      case 'play': {
+        const isFar = Math.abs(f.x - catC) > FLY_FAR
+        if (isFar) {
+          // Coming in: straight for the cat, quicker.
+          f.vx = f.x < catC ? 1 : -1
+          f.x += f.vx * FLY_SPEED * 2
+        } else if (f.hover > 0) {
+          f.hover--
+        } else {
+          // Round and about the cat, now and then turning or hanging still;
+          // dawdling while the cat crouches for it.
+          if (rand() < 0.04) f.vx = f.vx === 1 ? -1 : 1
+          f.x += f.vx * FLY_SPEED * (hunt?.phase === 'crouch' ? 0.3 : 1)
+          if (rand() < 0.02) f.hover = between(5, 10)
+        }
+        if (rand() < 0.03) f.baseY = 0.6 + rand() * 1.9
+        if (Math.abs(f.x - catC) <= FLY_NOTICE && ++f.stay > FLY_STAY) leaveFly()
+        break
+      }
+      case 'dodge':
+        f.x += f.vx * FLY_SPEED * 1.5
+        f.baseY = 2.6
+        if (f.pt >= FLY_DODGE) {
+          f.phase = 'play'
+          f.pt = 0
+          f.baseY = 1 + rand() * 1.5
+        }
+        break
+      case 'held':
+        break
+      case 'caught':
+        if (f.pt >= FLY_HELD) leaveFly()
+        break
+      case 'toPerch': {
+        const [hx, hy] = perchSpot()
+        const dx = hx - f.x
+        const speed = Math.abs(dx) > FLY_FAR ? FLY_SPEED * 2 : FLY_SPEED
+        f.x += Math.sign(dx) * Math.min(Math.abs(dx), speed)
+        f.baseY = hy
+        if (Math.abs(dx) <= 0.05 && Math.abs(f.y - hy) < 0.15) {
+          f.phase = 'perch'
+          f.pt = 0
+          twitchT = TWITCH_TICKS
+        }
+        break
+      }
+      case 'perch': {
+        const [hx, hy] = perchSpot()
+        f.x = hx
+        f.y = hy
+        if (f.pt >= FLY_PERCH) leaveFly()
+        break
+      }
+      case 'leave':
+        f.x += f.vx * FLY_LEAVE_SPEED
+        f.baseY = 2.7
+        if (f.x < -1.5 || f.x > env.size().columns + 1.5) fly = null
+        break
+    }
+    if (fly && f.phase !== 'held' && f.phase !== 'caught' && f.phase !== 'perch') f.y += (f.baseY - f.y) * 0.12
+  }
+
+  // The cat's side of a visit: watch it, edge closer, stalk and leap.
+  const stepBug = () => {
+    const f = fly
+    const l = hunt
+    if (!f || !l) {
+      hunt = null
+      lift = 0
+      return settle()
+    }
+    if (l.cool > 0) l.cool--
+    l.isRunning = false
+    l.isMoving = false
+    l.x = f.x
+    l.y = f.y
+    const dir: 1 | -1 = f.x >= sim.x + MID ? 1 : -1
+
+    if (l.phase === 'leap') {
+      if (!advanceLeap(l)) return
+      if (f.phase === 'held') {
+        // Caught: under the paws, to slip out in a moment.
+        f.phase = 'caught'
+        f.pt = 0
+        f.x = pawX()
+        f.y = 0.2
+        l.phase = 'pin'
+      } else {
+        l.phase = 'miss'
+        if (f.pounces >= FLY_POUNCES) leaveFly()
+      }
+      return
+    }
+    if (l.phase === 'pin') {
+      if (f.phase === 'caught') return
+      l.phase = 'watch'
+    }
+    if (l.phase === 'miss') {
+      if (++l.pt < MISS_TICKS) return
+      l.phase = 'chase'
+    }
+    // Leaving, or up out of reach: watch it.
+    if (f.phase !== 'play') {
+      if (f.phase === 'leave') l.phase = 'watch'
+      sim.facing = dir
+      return
+    }
+    l.phase = l.phase === 'watch' ? 'chase' : l.phase
+    // Too far off to bother with yet: watch it come.
+    if (Math.abs(f.x - (sim.x + MID)) > FLY_NOTICE) {
+      sim.facing = dir
+      return
+    }
+
+    const want = clamp(catForSpot(f.x, dir), 0, room())
+    const d = want - sim.x
+    const isInReach = f.y <= PAW_ROWS + REACH + 0.3
+
+    if (l.phase === 'crouch') {
+      if (Math.abs(want - l.aim) > FLY_AIM || !isInReach) {
+        l.phase = 'chase'
+      } else {
+        if (++l.pt < CROUCH_TICKS) return
+        beginLeap(l, want)
+        f.pounces++
+        // Caught or not is settled as it springs: held still, or darting up.
+        if (rand() < FLY_CATCH) {
+          f.phase = 'held'
+        } else {
+          f.phase = 'dodge'
+          f.vx = rand() < 0.5 ? -1 : 1
+        }
+        f.pt = 0
+        return
+      }
+    }
+    if (Math.abs(d) <= LEAP_MAX && isInReach && l.cool === 0 && f.pounces < FLY_POUNCES) {
+      sim.facing = dir
+      l.phase = 'crouch'
+      l.pt = 0
+      l.aim = want
+      return
+    }
+    // Edge closer, quietly: no running at a butterfly.
+    if (Math.abs(d) > 0.3) {
+      sim.facing = d > 0 ? 1 : -1
+      sim.x += 2 * WALK_STEP * sim.facing
+      l.isMoving = true
+    } else {
+      sim.facing = dir
+    }
+  }
+
+  const stepLaser = () => {
+    const l = laser
+    if (!l) return settle()
+    if (l.cool > 0) l.cool--
+    l.isRunning = false
+    l.isMoving = false
+
+    if (l.phase === 'leap') {
+      if (!advanceLeap(l)) return
+      if (!l.isOn) return toSearch()
+      l.phase = isOnPaws(l) ? 'pin' : 'miss'
+      return
+    }
+    if (!l.isOn) return toSearch()
+    if (l.phase === 'pin') {
+      if (isOnPaws(l)) return
+      l.phase = 'chase'
+    }
+    if (l.phase === 'miss') {
+      if (++l.pt < MISS_TICKS) return
+      l.phase = 'chase'
+    }
+
+    const dir: 1 | -1 = l.x >= sim.x + MID ? 1 : -1
+    const want = clamp(catForSpot(l.x, dir), 0, room())
+    const d = want - sim.x
+    const isInReach = l.y <= PAW_ROWS + REACH + 0.3
+
+    if (l.phase === 'crouch') {
+      // Moved well off where it was aimed, or out of reach: after it again.
+      if (Math.abs(want - l.aim) > 1.5 || !isInReach) {
+        l.phase = 'chase'
+      } else {
+        if (++l.pt < CROUCH_TICKS) return
+        beginLeap(l, want)
+        return
+      }
+    }
+
+    // Far off: run for it, kicking up dust.
+    if (Math.abs(d) > LEAP_MAX) {
+      sim.facing = d > 0 ? 1 : -1
+      sim.x += RUN_STEP * sim.facing
+      l.isRunning = true
+      if (sim.t % 4 === 1) kickDust()
+      return
+    }
+    // Near and low enough: stalk it.
+    if (isInReach && l.cool === 0) {
+      sim.facing = dir
+      l.phase = 'crouch'
+      l.pt = 0
+      l.aim = want
+      return
+    }
+    // Near but too high, or just landed: edge under it and watch.
+    if (Math.abs(d) > 0.3) {
+      sim.facing = d > 0 ? 1 : -1
+      sim.x += 2 * WALK_STEP * sim.facing
+      l.isMoving = true
+    } else {
+      sim.facing = dir
+    }
+  }
+
+  const petStep = () => {
+    if (petHold === 0 || !canPet()) return
+    if (grumpyT > 0) {
+      flickT = 4
+      return
+    }
+    // Waving after a long turn finishes first; then it is petted.
+    if (sim.pose !== 'pet' && sim.pose !== 'flick' && sim.pose !== 'wave') {
+      begin('pet', 0)
+      petT = 0
+    }
+  }
+
+  // A stroke: the pointer moving over the cat turns back after going far
+  // enough one way, across or up and down.
+  const stroke = (px: number, py: number) => {
+    if (lastPx === null || !isOnCat(px, py)) {
+      lastPx = isOnCat(px, py) ? px : null
+      lastPy = py
+      legX = 0
+      legY = 0
+      return
+    }
+    const dx = px - lastPx
+    const dy = py - lastPy
+    lastPx = px
+    lastPy = py
+    let isTurn = false
+    if (dx !== 0) {
+      if (legX === 0 || Math.sign(dx) === Math.sign(legX)) legX += dx
+      else {
+        isTurn = Math.abs(legX) >= STROKE_X
+        legX = dx
+      }
+    }
+    if (dy !== 0) {
+      if (legY === 0 || Math.sign(dy) === Math.sign(legY)) legY += dy
+      else {
+        isTurn = isTurn || Math.abs(legY) >= STROKE_Y
+        legY = dy
+      }
+    }
+    if (!isTurn) return
+    strokeTurns = [...strokeTurns.filter(t => now - t <= STROKE_WINDOW), now]
+    if (strokeTurns.length >= STROKE_TURNS) {
+      petHold = PET_HOLD
+      sim.quiet = 0
+      // Petting it scares a butterfly off.
+      leaveFly()
+    }
+  }
+
+  const blinkStep = () => {
+    if (sim.blink > 0) sim.blink--
+    else if (--sim.blinkIn <= 0) {
+      sim.blink = 2
+      sim.blinkIn = between(25, 60)
+    }
+  }
+
+  // No isWindowFocused gate: clicking the cat moves focus into its own region,
+  // which reads as the window losing focus and froze the cat mid-motion.
+  const tick = () => {
+    now++
+    sim.x = Math.min(sim.x, room())
+    if (sim.lookHold > 0 && --sim.lookHold === 0) {
+      sim.ox = 0
+      sim.oy = 0
+    }
+    if (happyT > 0) happyT--
+    if (readyT > 0) readyT--
+    if (clickWait > 0 && --clickWait === 0) clicks = 0
+    if (faceT >= 0) {
+      if (++faceT >= FACE_TICKS) faceT = -1
+      syncWork()
+      tellRegion()
+      return push()
+    }
+    if (env.isMotionReduced()) {
+      // Still sat, or held up without a swing.
+      if (sim.pose !== 'sit' && !(sim.pose === 'carry' && carry)) settle()
+      dust = []
+      hearts = []
+      petHold = 0
+      laser = null
+      press = null
+      lift = 0
+      fly = null
+      hunt = null
+      syncWork()
+      tellRegion()
+      return push()
+    }
+    sim.clock++
+    sim.t++
+    stepDust()
+    stepHearts()
+    stepFly()
+    stepStars()
+    if (petHold > 0) petHold--
+    if (grumpyT > 0) grumpyT--
+    if (flickT > 0) flickT--
+
+    const busy = env.props().busy
+    const isBusyPlaying = isPlaying()
+    if (busy !== wasBusy) {
+      wasBusy = busy
+      if (busy && sim.pose === 'sleep') wake()
+      // Claude starting work sends a butterfly off.
+      if (busy) leaveFly()
+    }
+    workStep()
+    if (env.props().done !== lastDone) {
+      const isNew = env.props().done > lastDone
+      lastDone = env.props().done
+      if (isNew && sim.pose !== 'sleep' && sim.pose !== 'wake' && !isBusyPlaying && !isHandled()) {
+        sim.facing = 1
+        begin('wave', 24)
+      }
+    }
+    sim.quiet = busy || pointerX !== null ? 0 : sim.quiet + 1
+
+    if (sim.pose === 'sleep') {
+      // A hand coming near only flicks an ear; petting it, it sleeps on,
+      // smiling. A click or Claude starting work wakes it.
+      const isNear = pointerX !== null && Math.abs(pointerX - (sim.x + MID)) <= NEAR
+      if (isNear && !wasNear) twitchT = TWITCH_TICKS
+      else if (twitchT > 0) twitchT--
+      wasNear = isNear
+      if (petHold > 0 && sim.clock % SLEEP_HEART_EVERY === 0) addHeart()
+      // Now and then a butterfly comes to rest on its head.
+      if (!fly && !busy && rand() < SLEEP_FLY_CHANCE) startPerch()
+      tellRegion()
+      return push()
+    }
+    wasNear = false
+    twitchT = 0
+
+    if (sim.pose !== 'lick') blinkStep()
+    else sim.blink = 0
+
+    petStep()
+    switch (sim.pose) {
+      case 'pet':
+        if (petHold === 0) {
+          petT = 0
+          settle()
+          break
+        }
+        if (sim.t % HEART_EVERY === 1) addHeart()
+        if (++petT >= PET_LONG) {
+          petT = 0
+          if (rand() >= PURR_ON_CHANCE) {
+            grumpyT = GRUMPY_TICKS
+            begin('flick', FLICK_TICKS)
+          }
+        }
+        break
+      case 'flick':
+        if (sim.t >= sim.dur) walkAway()
+        break
+      case 'sit':
+        if (!busy && sim.quiet >= SLEEP_TICKS) begin('sleep', 0)
+        else if (--sim.idle <= 0) next()
+        break
+      case 'walk':
+        if (Math.abs(sim.target - sim.x) <= WALK_STEP) {
+          sim.x = sim.target
+          begin('stand', 10)
+        } else {
+          sim.x += WALK_STEP * sim.facing
+        }
+        break
+      case 'yarn':
+        stepYarn()
+        break
+      case 'laser':
+        stepLaser()
+        break
+      case 'bug':
+        stepBug()
+        break
+      case 'type':
+        if (typingHold === 0) settle()
+        break
+      case 'spin':
+        if (sim.t % 3 === 1) addStars()
+        if (sim.t >= sim.dur) settle()
+        break
+      case 'carry':
+        stepCarry()
+        break
+      case 'drop':
+        stepDrop()
+        break
+      case 'land':
+        if (sim.t >= sim.dur) begin('shake', SHAKE_TICKS)
+        break
+      case 'shake':
+        if (sim.t >= sim.dur) putDown()
+        break
+      default:
+        if (sim.t >= sim.dur) settle()
+    }
+    tellRegion()
+    push()
+  }
+
+  const eyeCell = (): Point => {
+    const f = frameOf(shown, env.isMotionReduced())
+    if (f.isFace) {
+      const left = clamp(shown.x + MID - (FW * FPW) / 2, 0, Math.max(0, env.size().columns - FW * FPW))
+      return [left + (f.eye[0] + 0.5) * FPW, rows() - FH * FPH + (f.eye[1] + 0.5) * FPH]
+    }
+    return [shown.x + (f.dx + f.eye[0] + 0.5) * PW, rows() - f.h * PH - shown.lift + (f.eye[1] + 0.5) * PH]
+  }
+
+  const isOnCat = (px: number, py: number): boolean => {
+    const { g, res, dx, h } = frameOf(shown, env.isMotionReduced())
+    const cx = Math.floor((px - shown.x - dx * PW) / (PW / res))
+    const cy = Math.floor((py - (rows() - h * PH - shown.lift)) / (PH / res))
+    // Grid pixels are looked up by whole index, so a fractional res rounds.
+    const reach = Math.ceil(3 * res)
+    for (let y = cy - reach; y <= cy + reach; y++) {
+      for (let x = cx - reach; x <= cx + reach; x++) {
+        if (at(g, x, y)) return true
+      }
+    }
+    return false
+  }
+
+  const onDown = (px: number, py: number) => {
+    // The easter egg owns every click while it runs.
+    if (faceT >= 0) return
+    // Empty space: a ball once let go, or the laser dot if it is dragged.
+    if (!isOnCat(px, py)) {
+      if (!env.isMotionReduced()) press = { x: px, y: py }
+      return
+    }
+    // Dragged, this picks it up; let go where it is, a click.
+    grab = { x: px, y: py }
+    clicks++
+    clickWait = CLICK_WAIT
+    if (clicks >= 3) {
+      clicks = 0
+      clickWait = 0
+      happyT = 0
+      return startFace()
+    }
+    if (sim.pose === 'sleep') return wake()
+    happyT = HAPPY_TICKS
+  }
+
+  const pointer = (e: ClientPointerEvent) => {
+    if (e.type === 'leave') {
+      sim.lookHold = env.isMotionReduced() ? 1 : 15
+      pointerX = null
+      lastPx = null
+      press = null
+      grab = null
+      readyT = 0
+      endLaser()
+      dropCarry()
+      tellRegion()
+      return
+    }
+    const px = e.fine?.x ?? e.x + 0.5
+    const py = e.fine?.y ?? e.y + 0.5
+    pointerX = px
+    // Over the cat, the region gets ready to carry it.
+    if (!carry && faceT < 0 && (e.type === 'move' || e.type === 'enter') && isOnCat(px, py)) {
+      readyT = READY_TICKS
+      tellRegion()
+    }
+    if (e.type === 'down') onDown(px, py)
+    if (e.type === 'move' && carry) {
+      moveCarried(px, py)
+      return push()
+    }
+    if (e.type === 'move' && grab && faceT < 0) {
+      if (Math.abs(px - grab.x) >= CARRY_X || Math.abs(py - grab.y) >= CARRY_Y) {
+        startCarry(px, py)
+        return push()
+      }
+    } else if (e.type === 'move') {
+      if (press && (Math.abs(px - press.x) >= DRAG_X || Math.abs(py - press.y) >= DRAG_Y)) {
+        press = null
+        if (faceT < 0) startLaser(px, py)
+      }
+      if (laser?.isOn) {
+        laser.x = px
+        laser.y = dotHeight(py)
+      } else if (faceT < 0 && !env.isMotionReduced()) {
+        stroke(px, py)
+      }
+    }
+    if (e.type === 'up') {
+      if (press && faceT < 0) throwBall(press.x, press.y)
+      press = null
+      grab = null
+      endLaser()
+      dropCarry()
+    }
+    const [ex, ey] = eyeCell()
+    const isFace = frameOf(shown, env.isMotionReduced()).isFace
+    const dx = (px - ex) / (isFace ? FPW : PW)
+    const dy = (py - ey) / (isFace ? FPH : PH)
+    const len = Math.hypot(dx, dy)
+    sim.lookHold = 0
+    sim.ox = len < 4 ? 0 : clampUnit(Math.round((dx / len) * 1.3))
+    sim.oy = len < 4 ? 0 : clampUnit(Math.round((dy / len) * 1.3))
+    push()
+  }
+
+  push()
+  return { tick, pointer, pose: () => sim.pose }
+}

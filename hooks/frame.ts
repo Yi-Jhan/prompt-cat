@@ -1,0 +1,1267 @@
+import { CELL_ASPECT, SNOW_FIELD, mergeRuns } from './geometry'
+import type { Run } from './geometry'
+
+// How the cat looks: its shapes, each pose and prop drawn onto a grid of
+// pixels, and those grids kept for drawing, hit tests and aiming the eyes.
+// Both the behaviour (sim.ts) and the drawing (cat.tsx) read it.
+
+// ---------------------------------------------------------------------------
+// Geometry. One sprite pixel (PW × PH, geometry.ts), in monospaced cells.
+// ---------------------------------------------------------------------------
+
+export const CW = 54
+export const CH = 40
+export const TICK_MS = 100
+
+// The easter-egg face uses coarser pixels so its many rows stay cheap.
+export const FPH = 0.128
+export const FPW = FPH / CELL_ASPECT
+export const FW = 72
+export const FH = 54
+
+export const BALL = 9
+// A float's blank parts pass the pointer on to what is under them; a
+// background keeps it. Nearly clear, so the strip still shows through but
+// clicks on its empty space reach the cat and drop a ball.
+export const CATCHER = 'rgba(0, 0, 0, 0.01)'
+
+// A dust puff's pixel box, and its size over its short life: it swells,
+// then thins away.
+export const DW = 16
+export const DH = 9
+export const DUST_SIZES = [0.45, 0.75, 1, 1, 0.85, 0.6, 0.35]
+
+// A heart's pixel box. Its life in ticks: small, full for most of it, then
+// small and a dot as it goes.
+export const HW = 5
+export const HH = 4
+export const HEART_LIFE = 10
+
+// The laser dot's pixel box: a 3×3 dot in a flickering halo.
+export const DOT = 5
+
+// The butterfly's pixel box.
+export const FLY_W = 7
+export const FLY_H = 5
+
+// A star from a happy spin: its pixel box and its life in ticks.
+export const STAR = 3
+export const STAR_LIFE = 10
+
+export type Code =
+  | 'B'
+  | 'L'
+  | 'W'
+  | 'P'
+  | 'H'
+  | 'N'
+  | 'E'
+  | 'T'
+  | 'o'
+  | 'D'
+  | 'R'
+  | 'X'
+  | 'Y'
+  | 'F'
+  | 'K'
+  | 'G'
+  | 'C'
+  | 'S'
+  | 'A'
+export type Grid = (Code | null)[][]
+export type Point = readonly [number, number]
+
+// Black silhouette, a light rim and seams so it reads on a dark theme.
+export const COLORS: Record<Code, string> = {
+  B: '#0e0e12',
+  L: '#8d909c',
+  W: '#f4f2ec',
+  P: '#0e0e12',
+  H: '#ffffff',
+  N: '#8d909c',
+  // Inside the ears: a soft pink.
+  E: '#c98a9a',
+  // The tongue, licking: a brighter pink than the ears.
+  T: '#e97f98',
+  o: '#8d909c',
+  // Dust: a warm, dusty gray that reads on dark and light themes.
+  D: '#a89f8e',
+  // Hearts.
+  R: '#ff7a9a',
+  // The laser dot and its glow.
+  X: '#ff3b30',
+  Y: '#ff8a80',
+  // The butterfly: pale yellow wings, a dark brown body.
+  F: '#ffd76a',
+  K: '#4a3b2a',
+  // The laptop, and its screen's glow.
+  G: '#5d616c',
+  C: '#9ad0ff',
+  // Stars from a happy spin.
+  S: '#ffe066',
+  // Snow: the strip the feet sink into, and what running over it kicks up.
+  // The field and the flakes are the snow's own drawing (snow.tsx).
+  A: SNOW_FIELD,
+}
+
+// ---------------------------------------------------------------------------
+// Rasterising shapes onto a grid (pixel centres sampled).
+// ---------------------------------------------------------------------------
+
+export function grid(w: number, h: number): Grid {
+  return Array.from({ length: h }, () => Array<Code | null>(w).fill(null))
+}
+
+// The cat is drawn finer than its shapes are measured: each sprite pixel of
+// the shapes becomes RES×RES grid pixels, so curves come out smoother.
+// 1 is the original pixel look. A grid pixel should not be smaller than a
+// screen pixel, or the screen drops some and the two eyes come out unlike:
+// a sprite pixel is about 1.5 screen pixels in the desktop app, so 1.5.
+export const RES = 1.5
+// Grid pixels per shape unit while shapes are drawn: RES inside compose,
+// 1 for everything else (the ball, dust, the big face).
+export let scale = 1
+
+export function at(g: Grid, x: number, y: number): Code | null {
+  return g[y]?.[x] ?? null
+}
+
+export function put(g: Grid, x: number, y: number, c: Code) {
+  const row = g[y]
+  if (row && x >= 0 && x < row.length) row[x] = c
+}
+
+export function paint(
+  g: Grid,
+  box: readonly [number, number, number, number],
+  isInside: (px: number, py: number) => boolean,
+  c: Code,
+  only?: Code,
+) {
+  const k = scale
+  const w = g[0]?.length ?? 0
+  const y1 = Math.min(g.length - 1, Math.ceil(box[3] * k))
+  const x1 = Math.min(w - 1, Math.ceil(box[2] * k))
+  for (let y = Math.max(0, Math.floor(box[1] * k)); y <= y1; y++) {
+    for (let x = Math.max(0, Math.floor(box[0] * k)); x <= x1; x++) {
+      if (only !== undefined && at(g, x, y) !== only) continue
+      if (isInside((x + 0.5) / k, (y + 0.5) / k)) put(g, x, y, c)
+    }
+  }
+}
+
+export function ellipse(g: Grid, cx: number, cy: number, rx: number, ry: number, c: Code, only?: Code) {
+  paint(
+    g,
+    [cx - rx, cy - ry, cx + rx, cy + ry],
+    (px, py) => ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1,
+    c,
+    only,
+  )
+}
+
+export function segmentDistance(px: number, py: number, a: Point, b: Point): number {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const len2 = dx * dx + dy * dy
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / len2))
+  return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
+}
+
+export function capsule(g: Grid, a: Point, b: Point, r: number, c: Code, only?: Code) {
+  paint(
+    g,
+    [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r],
+    (px, py) => segmentDistance(px, py, a, b) <= r,
+    c,
+    only,
+  )
+}
+
+export function path(g: Grid, points: readonly Point[], r: number, c: Code, only?: Code) {
+  for (let i = 1; i < points.length; i++) capsule(g, points[i - 1]!, points[i]!, r, c, only)
+}
+
+export function triangle(g: Grid, a: Point, b: Point, c: Point, code: Code) {
+  const side = (p: Point, q: Point, r: Point) => (p[0] - r[0]) * (q[1] - r[1]) - (q[0] - r[0]) * (p[1] - r[1])
+  paint(
+    g,
+    [Math.min(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[0], b[0], c[0]), Math.max(a[1], b[1], c[1])],
+    (px, py) => {
+      const p: Point = [px, py]
+      const d1 = side(p, a, b)
+      const d2 = side(p, b, c)
+      const d3 = side(p, c, a)
+      return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+    },
+    code,
+  )
+}
+
+// How much of a limb, from its root, gets no seam: the limb grows out of the
+// body there, with no line closing it off.
+export const LIMB_OPEN = 0.5
+
+// A leg or paw in front of black: a light seam where it crosses black away
+// from its root (a, the end on the body), then the limb itself.
+// open: the part of the limb from a, 0..1, left without a seam.
+export function limb(g: Grid, a: Point, b: Point, r: number, open = LIMB_OPEN) {
+  const dx = b[0] - a[0]
+  const dy = b[1] - a[1]
+  const len2 = dx * dx + dy * dy
+  const R = r + 0.9
+  paint(
+    g,
+    [Math.min(a[0], b[0]) - R, Math.min(a[1], b[1]) - R, Math.max(a[0], b[0]) + R, Math.max(a[1], b[1]) + R],
+    (px, py) => {
+      const t = len2 === 0 ? 1 : ((px - a[0]) * dx + (py - a[1]) * dy) / len2
+      return t >= open && segmentDistance(px, py, a, b) <= R
+    },
+    'L',
+    'B',
+  )
+  capsule(g, a, b, r, 'B')
+}
+
+export function pad(g: Grid, cx: number, cy: number, rx: number, ry: number) {
+  ellipse(g, cx, cy, rx + 0.9, ry + 0.9, 'L', 'B')
+  ellipse(g, cx, cy, rx, ry, 'B')
+}
+
+export function seam(g: Grid, points: readonly Point[]) {
+  path(g, points, 0.55, 'L', 'B')
+}
+
+export const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C'])
+
+// The light rim: every empty pixel touching the drawing, `width` pixels
+// thick (a finer grid needs more of them for the same rim).
+export function rim(g: Grid, width = 1) {
+  const h = g.length
+  const w = g[0]?.length ?? 0
+  for (let pass = 0; pass < width; pass++) {
+    const edge: Point[] = []
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (at(g, x, y)) continue
+        const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
+        if (near.some(c => c !== null && (SOLID.has(c) || (pass > 0 && c === 'o')))) edge.push([x, y])
+      }
+    }
+    for (const [x, y] of edge) put(g, x, y, 'o')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The head, shared by every pose and the big face.
+// ---------------------------------------------------------------------------
+
+// shock: wide, with a pinprick pupil.
+export type Eyes = 'open' | 'blink' | 'happy' | 'closed' | 'shock'
+
+export type HeadSpec = {
+  cx: number
+  cy: number
+  s: number
+  /** -1..1: how far the face turns toward the right of the sprite. */
+  turn: number
+  eyes: Eyes
+  ox: number
+  oy: number
+  /** Upside down, for lying on its back. */
+  isFlipped?: boolean
+  /** A light seam round the head where it lies over the body. */
+  isSeamed?: boolean
+  /** A small ω mouth under the nose: content, being petted. */
+  isSmiling?: boolean
+  /** The sprite-left ear flicks outward. */
+  isTwitching?: boolean
+  /** Seen from behind: no face. */
+  isBack?: boolean
+  /** The whole head tipped over about its centre (radians, clockwise). */
+  tilt?: number
+  /** Side on, facing the sprite's right: one eye, a muzzle; turn is unused. */
+  isProfile?: boolean
+  /** Side on only: the tongue out under the nose, licking. */
+  isTongueOut?: boolean
+}
+
+// Turns a point about (cx, cy) by angle (radians, clockwise on screen).
+export function turnAbout(p: Point, cx: number, cy: number, angle: number): Point {
+  if (!angle) return p
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const dx = p[0] - cx
+  const dy = p[1] - cy
+  return [cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]
+}
+
+// An ellipse turned by angle (radians, clockwise on screen).
+export function tiltedEllipse(g: Grid, cx: number, cy: number, rx: number, ry: number, angle: number, c: Code, only?: Code) {
+  if (!angle) return ellipse(g, cx, cy, rx, ry, c, only)
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const r = Math.max(rx, ry)
+  paint(
+    g,
+    [cx - r, cy - r, cx + r, cy + r],
+    (px, py) => {
+      const dx = px - cx
+      const dy = py - cy
+      return ((dx * cos + dy * sin) / rx) ** 2 + ((-dx * sin + dy * cos) / ry) ** 2 <= 1
+    },
+    c,
+    only,
+  )
+}
+
+// Eye size against the head: 1 is the original, lower is smaller.
+export const EYE_SCALE = 0.8
+
+export function eye(g: Grid, ex: number, ey: number, rx: number, ry: number, h: HeadSpec) {
+  const s = h.s * EYE_SCALE
+  if (h.eyes === 'shock') {
+    ellipse(g, ex, ey, rx * 1.08, ry * 1.08, 'W')
+    ellipse(g, ex, ey, 1.1 * s, 1.1 * s, 'P', 'W')
+    return
+  }
+  if (h.eyes === 'open') {
+    ellipse(g, ex, ey, rx, ry, 'W')
+    const pr = 2.75 * s
+    const px = ex + h.ox * 1.35 * s
+    const py = ey + h.oy * 1.35 * s
+    ellipse(g, px, py, Math.min(pr, rx * 0.8), pr, 'P', 'W')
+    const shine = Math.max(0.75, 0.95 * s)
+    ellipse(g, px - 1.1 * s, py - 1.1 * s, shine, shine, 'H', 'P')
+    if (h.s >= 1.5) ellipse(g, px + 1.3 * s, py + 1.3 * s, 0.45 * s, 0.45 * s, 'H', 'P')
+    return
+  }
+  // An upside-down head turns its curves over too, so happy still reads happy.
+  const bend = (h.eyes === 'closed' ? 1 : h.eyes === 'happy' ? -1 : 0) * (h.isFlipped ? -1 : 1)
+  const points: Point[] = []
+  for (let i = 0; i <= 6; i++) {
+    const u = -1 + i / 3
+    const p: Point = [ex + u * rx * 0.8, ey + bend * ((1 - u * u) * 1.4 - 0.4) * s]
+    points.push(turnAbout(p, ex, ey, h.tilt ?? 0))
+  }
+  path(g, points, 0.55 * Math.max(1, s * 0.8), 'L')
+}
+
+// The inner ear's size against the ear: lower leaves a wider black edge.
+export const EAR_INNER = 0.55
+// How far a startled ear turns out (radians): about 60°.
+export const EAR_FLAT_ANGLE = Math.PI / 3
+
+// The head side on, facing the sprite's right: the far ear peeking out ahead
+// of the near one, a round skull with a short muzzle, one eye, the nose at
+// the muzzle's tip.
+export function profileHead(g: Grid, h: HeadSpec) {
+  const { cx, cy, s } = h
+  const tilt = h.tilt ?? 0
+  const at = (dx: number, dy: number): Point => turnAbout([cx + dx * s, cy + dy * s], cx, cy, tilt)
+  triangle(g, at(-1, -8.5), at(4.5, -7.2), at(2.2, -14.6), 'B')
+  const ear: [Point, Point, Point] = [at(-7, -5), at(1.5, -8.6), at(-2.8, -16.2)]
+  triangle(g, ...ear, 'B')
+  const [a, b, c] = ear
+  const mx = (a[0] + b[0] + c[0]) / 3
+  const my = (a[1] + b[1] + c[1]) / 3
+  const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
+  triangle(g, inner(a), inner(b), inner(c), 'E')
+  const [qx, qy] = at(8.4, 3.4)
+  if (h.isSeamed) {
+    tiltedEllipse(g, cx, cy, 10 * s + 0.9, 9 * s + 0.9, tilt, 'L', 'B')
+    tiltedEllipse(g, qx, qy, 4.8 * s + 0.9, 3.7 * s + 0.9, tilt, 'L', 'B')
+  }
+  tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
+  tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
+  if (h.isTongueOut) {
+    const [tx, ty] = at(11.2, 6.3)
+    tiltedEllipse(g, tx, ty, 1.6 * s, 1.15 * s, tilt, 'T')
+  }
+  const es = s * EYE_SCALE
+  const [ex, ey] = at(5.3, 0)
+  eye(g, ex, ey, 4.3 * es * 0.7, 4.6 * es, h)
+  const [nx, ny] = at(11.6, 2.2)
+  ellipse(g, nx, ny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
+}
+
+export function head(g: Grid, h: HeadSpec) {
+  if (h.isProfile) return profileHead(g, h)
+  const { cx, cy, s } = h
+  const up = h.isFlipped ? -1 : 1
+  const shift = h.turn * 2.8 * s
+  const earShift = h.turn * 1.2 * s
+  const tilt = h.tilt ?? 0
+  // Startled: both ears turn out and back, flat to the sides.
+  const isFlat = h.eyes === 'shock'
+  for (const side of [-1, 1]) {
+    const ex = cx + earShift
+    const isFlicked = h.isTwitching === true && side === -1
+    let ear: Point[] = [
+      [ex + side * 11.6 * s, cy - up * 1.5 * s],
+      [ex + side * 2.2 * s, cy - up * 7.8 * s],
+      isFlicked ? [ex + side * 14 * s, cy - up * 11.5 * s] : [ex + side * 10.2 * s, cy - up * 15.5 * s],
+    ]
+    if (isFlat) {
+      // Turned about where the ear meets the head, tip outward.
+      const px = ex + side * 7 * s
+      const py = cy - up * 6 * s
+      const angle = side * up * EAR_FLAT_ANGLE
+      const cos = Math.cos(angle)
+      const sin = Math.sin(angle)
+      ear = ear.map(([x, y]): Point => {
+        const dx = x - px
+        const dy = y - py
+        return [px + dx * cos - dy * sin, py + dx * sin + dy * cos]
+      })
+    }
+    const [a, b, c] = ear.map(p => turnAbout(p, cx, cy, tilt)) as [Point, Point, Point]
+    triangle(g, a, b, c, 'B')
+    if (h.isBack) continue
+    // The inside of the ear: the same shape drawn smaller about its middle,
+    // leaving a black edge. The head, drawn next, covers its lower part.
+    const mx = (a[0] + b[0] + c[0]) / 3
+    const my = (a[1] + b[1] + c[1]) / 3
+    const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
+    triangle(g, inner(a), inner(b), inner(c), 'E')
+  }
+  if (h.isSeamed) tiltedEllipse(g, cx, cy, 11.8 * s + 0.9, 9.6 * s + 0.9, tilt, 'L', 'B')
+  tiltedEllipse(g, cx, cy, 11.8 * s, 9.6 * s, tilt, 'B')
+  if (h.isBack) return
+  for (const side of [-1, 1]) {
+    const isFar = h.turn !== 0 && side === Math.sign(h.turn)
+    const es = s * EYE_SCALE
+    const [ex, ey] = turnAbout([cx + side * 5.6 * s + shift, cy + up * 1.2 * s], cx, cy, tilt)
+    eye(g, ex, ey, 4.3 * es * (isFar ? 0.82 : 1), 4.6 * es, h)
+  }
+  const nx = cx + shift * 1.15
+  const ny = cy + up * 5.4 * s
+  const [tnx, tny] = turnAbout([nx, ny], cx, cy, tilt)
+  ellipse(g, tnx, tny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
+  if (h.isSmiling) {
+    const m = (dx: number, dy: number): Point => turnAbout([nx + dx * s, ny + up * dy * s], cx, cy, tilt)
+    path(g, [m(-2.4, 1.2), m(-1.2, 2.3), m(0, 1.3), m(1.2, 2.3), m(2.4, 1.2)], 0.5, 'L')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What a frame shows.
+// ---------------------------------------------------------------------------
+
+export type Kind =
+  | 'sit'
+  | 'side'
+  | 'run'
+  | 'crouch'
+  | 'pin'
+  | 'stretch'
+  | 'sleep'
+  | 'peek'
+  | 'yarn'
+  | 'laptop'
+  | 'back'
+  | 'hang'
+  | 'fall'
+  | 'land'
+export type Paw = 'none' | 'lick' | 'wave' | 'bat'
+
+export type View = {
+  x: number
+  facing: 1 | -1
+  kind: Kind
+  headDx: number
+  headDy: number
+  turn: number
+  eyes: Eyes
+  /** Pupil offset as seen on screen, -1..1. */
+  ox: number
+  oy: number
+  tail: number
+  paw: Paw
+  pawT: number
+  legs: number
+  breath: number
+  /** Pixels the whole sprite has sunk behind the prompt's edge. */
+  sink: number
+  peekY: number
+  /** The yarn ball: left edge in columns, height above the edge in rows. */
+  ball: { x: number; y: number; spin: number } | null
+  /** Dust puffs: left edge in columns, rise in rows, life stage. */
+  dust: { x: number; y: number; s: number }[]
+  /** Hearts while petted: left edge in columns, bottom in rows, life stage. */
+  hearts: { x: number; y: number; s: number }[]
+  /** The laser dot: left edge in columns, bottom in rows, halo showing. */
+  dot: { x: number; y: number; glow: boolean } | null
+  /** Rows the whole sprite is raised off the edge, mid-leap. */
+  lift: number
+  /** Carried by the scruff: how far it swings about it (radians, + puts the feet right on screen). */
+  swing: number
+  /** The butterfly: left edge in columns, bottom in rows, wings spread. */
+  fly: { x: number; y: number; isOpen: boolean } | null
+  /** Fur on end, startled. */
+  isPuffed: boolean
+  /** Stars from a happy spin: left edge in columns, bottom in rows, life stage. */
+  stars: { x: number; y: number; s: number }[]
+  /** The ω mouth, for a sleeping cat being petted. */
+  isSmiling: boolean
+  /** One ear flicked, for a sleeping cat the pointer comes near. */
+  isTwitching: boolean
+  /** Tick of the big face, -1 when it is not up. */
+  face: number
+  /** Winter: the cat sits in the snow (the snow itself is snow.tsx's). */
+  snow: boolean
+}
+
+export const INITIAL_VIEW: View = {
+  x: 0,
+  facing: 1,
+  kind: 'sit',
+  headDx: 0,
+  headDy: 0,
+  turn: 0,
+  eyes: 'open',
+  ox: 0,
+  oy: 0,
+  tail: 0,
+  paw: 'none',
+  pawT: 0,
+  legs: 1,
+  breath: 0,
+  sink: 0,
+  peekY: 0,
+  ball: null,
+  dust: [],
+  hearts: [],
+  dot: null,
+  lift: 0,
+  swing: 0,
+  fly: null,
+  isPuffed: false,
+  stars: [],
+  isSmiling: false,
+  isTwitching: false,
+  face: -1,
+  snow: false,
+}
+
+// ---------------------------------------------------------------------------
+// Poses, drawn facing right; each returns where its head's centre is.
+// ---------------------------------------------------------------------------
+
+export type PoseArgs = { g: Grid; v: View; ox: number }
+
+export function sit({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  // Licking, the head turns side on toward the sprite's right, so the tail
+  // curls round the other side, out of the way of the paw and tongue.
+  const isLicking = v.paw === 'lick'
+  const tail: Point[] = [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]]
+  // Startled, the tail bristles to a bottle brush.
+  path(g, isLicking ? tail.map(([x, y]): Point => [54 - x, y]) : tail, v.isPuffed ? 2.8 : 1.7, 'B')
+  ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
+  seam(g, [[24.5, 33], [24.5, 39.6]])
+  seam(g, [[29.5, 33], [29.5, 39.6]])
+  const hx = 27 + v.headDx
+  const hy = 15.8 + v.headDy
+  // Licking, the head turns side on and dips to the paw, tongue out, a seam
+  // round it to part the chin from the chest.
+  head(g, {
+    cx: hx,
+    cy: hy,
+    s: 1,
+    turn: v.turn,
+    eyes: v.eyes,
+    ox,
+    oy: v.oy,
+    ...(isLicking ? { isProfile: true, isTongueOut: true, isSeamed: true, tilt: 0.25 } : {}),
+  })
+  switch (v.paw) {
+    case 'lick':
+      // Raised to the mouth: up to the tongue and back as it licks.
+      limb(g, [30.5, 31.5], [38.8, 28.3 - v.pawT * 1.2], 2.1)
+      break
+    case 'wave':
+      limb(g, [21.5, 29], [15.5 + v.pawT * 1.5, 20.5], 2.1)
+      break
+    default:
+      break
+  }
+  return [hx, hy]
+}
+
+export const WALK = [
+  [-2, 2, 2, -2],
+  [0, 0, 0, 0],
+  [2, -2, -2, 2],
+  [0, 0, 0, 0],
+]
+export const LEG_X = [14, 20, 29, 35]
+
+export function side({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[13, 25], [8, 22.5], [6, 17.5], [7 + p, 12.5], [10 + p * 1.5, 10]], 1.7, 'B')
+  const off = WALK[v.legs % 4] ?? WALK[1]!
+  const leg = (i: number): [Point, Point] => [
+    [LEG_X[i]!, 29],
+    [LEG_X[i]! + (off[i] ?? 0), 39.2],
+  ]
+  for (const i of [0, 2]) capsule(g, ...leg(i), 1.9, 'B')
+  ellipse(g, 25, 27, 13, 6.6, 'B')
+  for (const i of [1, 3]) limb(g, ...leg(i), 1.9)
+  ellipse(g, 34, 22.5, 5.5, 5, 'B')
+  const hx = 38.5
+  const hy = 15.5 + v.headDy
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: v.turn, eyes: v.eyes, ox, oy: v.oy })
+  return [hx, hy]
+}
+
+// A cartoon gallop in four frames, squashed and stretched:
+//   0 gathered: body balled up, all four feet bunched and crossed under it
+//   1 push:     hind legs kick far back, fore legs reach high and long
+//   2 flight:   body stretched long and thrown up, legs flung out flat
+//   3 landing:  fore feet slam down, body squashes, hind legs swing in
+// Body is its centre and radii; feet are [hind far, hind near, fore far,
+// fore near]; headY is the head's centre; tail is the tip's [x, y].
+export type Gallop = {
+  body: [number, number, number, number]
+  feet: [Point, Point, Point, Point]
+  headY: number
+  tail: Point
+}
+export const GALLOP: Gallop[] = [
+  { body: [26, 28.5, 10.5, 7.2], feet: [[27, 39.2], [30, 39.2], [21, 39.2], [24, 39.2]], headY: 18.5, tail: [5, 12] },
+  { body: [24, 26.5, 14, 6], feet: [[3, 36], [6, 38.5], [43, 35.5], [46, 34.5]], headY: 17, tail: [1, 18] },
+  { body: [24, 23.5, 16.5, 4.8], feet: [[3, 30], [6, 31.5], [46, 32.5], [49, 31.5]], headY: 16, tail: [1, 22] },
+  { body: [26, 28, 12.5, 6.8], feet: [[15, 32], [18, 34], [38, 39.2], [41, 39.2]], headY: 19, tail: [3, 14] },
+]
+
+export function run({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  const {
+    body: [cx, cy, rx, ry],
+    feet,
+    headY,
+    tail,
+  } = GALLOP[v.legs % 4] ?? GALLOP[0]!
+  const rump: Point = [cx - rx + 2, cy - 1.5]
+  const [tx, ty] = tail
+  path(g, [rump, [(rump[0] + tx) / 2 + 1, (rump[1] + ty) / 2 - 1], [tx, ty + p]], 1.4, 'B')
+  const hip: Point = [cx - rx * 0.62, cy + 2]
+  const shoulder: Point = [cx + rx * 0.62, cy + 2]
+  capsule(g, hip, feet[0], 1.9, 'B')
+  capsule(g, shoulder, feet[2], 1.8, 'B')
+  ellipse(g, cx, cy, rx, ry, 'B')
+  limb(g, hip, feet[1], 1.9)
+  limb(g, shoulder, feet[3], 1.8)
+  ellipse(g, shoulder[0] + 2, cy - 3, 5.5, 4.8, 'B')
+  // Head low and pushed forward, bobbing against the body.
+  const hx = Math.min(41, shoulder[0] + 7.5)
+  const hy = headY + v.headDy
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.75, eyes: v.eyes, ox, oy: v.oy })
+  return [hx, hy]
+}
+
+export function yarn({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[12, 27], [7, 25], [5, 20], [6 + p, 15.5], [9 + p, 13]], 1.7, 'B')
+  capsule(g, [15, 31], [14, 39.2], 1.9, 'B')
+  capsule(g, [31, 31], [32, 39.2], 1.9, 'B')
+  ellipse(g, 23, 29.5, 12.5, 6.3, 'B')
+  limb(g, [19, 31], [19, 39.2], 1.9)
+  if (v.paw === 'bat') limb(g, [33, 30], [44, 36.5], 1.9)
+  else limb(g, [34, 31], [36, 39.2], 1.9)
+  ellipse(g, 32, 25, 5.5, 5, 'B')
+  const hx = 37.5
+  const hy = 20
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.45, eyes: v.eyes, ox, oy: v.oy })
+  return [hx, hy]
+}
+
+// A filled box, by pixel centres.
+export function box(g: Grid, x0: number, y0: number, x1: number, y1: number, c: Code) {
+  const k = scale
+  for (let y = Math.ceil(y0 * k - 0.5); y + 0.5 <= y1 * k; y++) {
+    for (let x = Math.ceil(x0 * k - 0.5); x + 0.5 <= x1 * k; x++) put(g, x, y, c)
+  }
+}
+
+// At the laptop: sitting square to it, head down at the screen, the lid's
+// back toward us with the screen's glow along its top, paws on the keys
+// taking turns (pawT); the glow flickers (legs).
+export function laptop({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]], 1.7, 'B')
+  ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
+  const hx = 27
+  const hy = 16.5 + v.headDy
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy })
+  box(g, 16.5, 37.5, 37.5, 39.6, 'G')
+  box(g, 18, 28.5, 36, 37.5, 'G')
+  box(g, 18.5, 27.6, 35.5, 28.6, v.legs === 1 ? 'W' : 'C')
+  box(g, 26, 31.8, 28, 33.6, 'L')
+  const left = v.pawT === 0 ? 1.2 : 0
+  const right = v.pawT === 1 ? 1.2 : 0
+  for (const [px, up] of [[21.5, left], [32.5, right]] as const) {
+    pad(g, px, 27 - up, 2.3, 1.7)
+    seam(g, [[px - 0.9, 27.4 - up], [px - 0.9, 28.6 - up]])
+    seam(g, [[px + 0.9, 27.4 - up], [px + 0.9, 28.6 - up]])
+  }
+  return [hx, hy]
+}
+
+// From behind, for the turn in a happy spin: no face, the tail up its back.
+export function back({ g, v }: PoseArgs): Point {
+  const p = v.tail
+  ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
+  const tail: Point[] = [[27, 39], [31, 38.2], [34, 34.5], [34.5 + p, 29.5], [33 + p * 1.5, 26]]
+  path(g, tail, 2.6, 'L', 'B')
+  path(g, tail, 1.7, 'B')
+  head(g, { cx: 27, cy: 15.8, s: 1, turn: 0, eyes: 'open', ox: 0, oy: 0, isBack: true })
+  return [27, 15.8]
+}
+
+// Fur on end: spikes stand out all round the silhouette.
+// On a finer grid (k > 1) the fur is fine strands instead: see fineFur.
+export function puff(g: Grid, k = 1) {
+  if (k > 1) return fineFur(g, k)
+  const first: Point[] = []
+  g.forEach((row, y) =>
+    row.forEach((c, x) => {
+      if (c || (x * 7 + y * 3) % 3 !== 0) return
+      const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
+      if (near.includes('B')) first.push([x, y])
+    }),
+  )
+  for (const [x, y] of first) put(g, x, y, 'B')
+  for (const [x, y] of first) {
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as const) {
+      const nx = x + dx
+      const ny = y + dy
+      if (!at(g, nx, ny) && (nx + ny) % 2 === 0) put(g, nx, ny, 'B')
+    }
+  }
+}
+
+// How far a strand of fur stands out, in sprite pixels: the shortest, and
+// how much longer the longest may be.
+export const FUR_LENGTH = 1.6
+export const FUR_SPREAD = 1.2
+// About one strand in this many grid pixels along the outline.
+export const FUR_EVERY = 8
+
+// Fur on a grid of k pixels per sprite pixel: thin strands standing straight
+// out from the outline, of uneven length.
+export function fineFur(g: Grid, k: number) {
+  const strands: { x: number; y: number; nx: number; ny: number; len: number }[] = []
+  g.forEach((row, y) =>
+    row.forEach((c, x) => {
+      if (c) return
+      const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
+      if (!near.includes('B')) return
+      const hash = (x * 73 + y * 151) % 97
+      if (hash % FUR_EVERY !== 0) return
+      // Outward: away from the fur round this point.
+      let nx = 0
+      let ny = 0
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dx = -3; dx <= 3; dx++) {
+          if (at(g, x + dx, y + dy) === 'B') {
+            nx -= dx
+            ny -= dy
+          }
+        }
+      }
+      const n = Math.hypot(nx, ny)
+      if (n === 0) return
+      // None from underneath, where it sits on the ground.
+      if (ny / n > 0.6) return
+      const len = (FUR_LENGTH + (FUR_SPREAD * (hash % 7)) / 6) * k
+      strands.push({ x, y, nx: nx / n, ny: ny / n, len })
+    }),
+  )
+  for (const s of strands) {
+    for (let t = 0; t <= s.len; t += 0.5) {
+      // Two pixels wide at the root, one at the tip.
+      const half = t < s.len * 0.5 ? 0.5 : 0
+      for (const side of half > 0 ? [-half, half] : [0]) {
+        const px = Math.round(s.x + s.nx * t - s.ny * side)
+        const py = Math.round(s.y + s.ny * t + s.nx * side)
+        if (!at(g, px, py)) put(g, px, py, 'B')
+      }
+    }
+  }
+}
+
+// Stalking: chest and fore legs flat on the ground, rump up and wiggling
+// (pawT shifts it), the tail's tip twitching (tail).
+export function crouch({ g, v, ox }: PoseArgs): Point {
+  const w = v.pawT
+  const tip = v.tail
+  path(g, [[10 + w, 27], [5 + w, 24], [3 + w, 19.5], [4.5 + w + tip, 15.5]], 1.6, 'B')
+  capsule(g, [13 + w, 31], [11 + w, 39.2], 2, 'B')
+  ellipse(g, 14 + w, 29, 7, 6.5, 'B')
+  capsule(g, [14 + w, 30.5], [35, 34.5], 4.8, 'B')
+  limb(g, [17 + w, 32.5], [18 + w, 39.2], 2)
+  capsule(g, [32, 36], [43, 38.7], 1.8, 'B')
+  limb(g, [34, 36.5], [45.5, 39.2], 1.8)
+  const hx = 39
+  const hy = 26 + v.headDy
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.6, eyes: v.eyes, ox, oy: v.oy })
+  return [hx, hy]
+}
+
+// Pinned it: low, both fore paws together on the spot, looking down at them.
+export function pin({ g, v, ox }: PoseArgs): Point {
+  const tip = v.tail
+  path(g, [[10, 31], [5, 30], [2.5, 27], [3 + tip, 23]], 1.6, 'B')
+  capsule(g, [12, 33], [11, 39.2], 2, 'B')
+  ellipse(g, 14, 31, 7, 6.5, 'B')
+  capsule(g, [14, 32], [33, 35], 4.8, 'B')
+  limb(g, [17, 34], [18, 39.2], 2)
+  capsule(g, [32, 36], [45, 38.6], 1.8, 'B')
+  limb(g, [33.5, 37], [47, 39.2], 1.8)
+  const hx = 36.5
+  const hy = 24.5 + v.headDy
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.5, eyes: v.eyes, ox, oy: v.oy })
+  return [hx, hy]
+}
+
+// The bow: rump high on straight hind legs, the back sloping down to a chest
+// near the ground, fore legs flat out in front, the head low over them in
+// profile, chin tucked, eyes shut.
+export function stretch({ g, v, ox }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[8, 12], [5.5, 6.5], [8, 2.4], [12.5 + p, 1.8], [16 + p, 3.8]], 1.7, 'B')
+  capsule(g, [14, 21], [15.5, 39.2], 2, 'B')
+  capsule(g, [26, 36.8], [48, 39], 1.8, 'B')
+  ellipse(g, 10.5, 16.5, 7.2, 6.8, 'B')
+  capsule(g, [11.5, 18], [27, 31], 5.3, 'B')
+  ellipse(g, 27.5, 32.8, 5.8, 4.8, 'B')
+  limb(g, [9.5, 21], [10.5, 39.2], 2)
+  const hx = 34.5
+  const hy = 28.2
+  head(g, { cx: hx, cy: hy, s: 0.85, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true })
+  limb(g, [27, 36], [51.5, 38.5], 1.8)
+  return [hx, hy]
+}
+
+export function sleep({ g, v }: PoseArgs): Point {
+  const b = v.breath
+  ellipse(g, 31, 31.5 - b * 0.4, 16, 8.5 + b * 0.5, 'B')
+  seam(g, [[46, 32.5], [42.5, 36.8], [35, 39], [26, 38.8]])
+  const hx = 17.5
+  const hy = 30
+  head(g, {
+    cx: hx,
+    cy: hy,
+    s: 0.85,
+    turn: -0.2,
+    eyes: 'closed',
+    ox: 0,
+    oy: 0,
+    isSeamed: true,
+    isSmiling: v.isSmiling,
+    isTwitching: v.isTwitching,
+  })
+  return [hx, hy]
+}
+
+export function peek({ g, v, ox }: PoseArgs): Point {
+  const hx = 27
+  const hy = 32 + v.peekY
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy })
+  if (v.peekY <= 2) {
+    for (const px of [18.5, 35.5]) {
+      pad(g, px, 39.3, 3.2, 2.2)
+      seam(g, [[px - 1, 38.4], [px - 1, 39.8]])
+      seam(g, [[px + 1, 38.4], [px + 1, 39.8]])
+    }
+  }
+  return [hx, hy]
+}
+
+// The hanging cat gets a wider canvas, with room either side to swing: the
+// head as big as when it sits, hunched down into a round body. About as tall
+// as the region before it grows, so it shows whole even there. The canvas is
+// centred on the standard frame; the scruff it hangs from is at its top middle.
+export const HANG_W = 90
+// Blank rows over the drawing, for the ears as it swings.
+export const HANG_TOP = 4
+export const HANG_H = 50 + HANG_TOP
+export const HANG_DX = -(HANG_W - CW) / 2
+// The scruff: across in the standard frame, down in the hanging canvas.
+export const SCRUFF_X = CW / 2
+export const SCRUFF_Y = 5 + HANG_TOP
+
+// Dangling, hunched: the head sunk low into the shoulders and turned a
+// little, a round body under it, fore paws limp in front of the belly, short
+// hind legs and the tail hanging. The whole cat turns about the scruff by
+// v.swing. Held, the pinched skin is a small bump at the top of the head and
+// the tail droops out to one side; let go and falling, the scruff is smooth,
+// the hind legs part and the tail hangs straight down between them.
+export function dangle(g: Grid, v: View, isHeld: boolean): Point {
+  const cx = HANG_W / 2
+  // Drawn facing right and mirrored after, so a left-facing cat turns the
+  // other way here to swing the same way on screen.
+  const angle = -v.swing * v.facing
+  // y as drawn upright, below the blank rows.
+  const place = (dx: number, y: number): Point => turnAbout([cx + dx, y + HANG_TOP], cx, SCRUFF_Y, angle)
+  const oval = (dx: number, y: number, rx: number, ry: number) => {
+    const [x, oy] = place(dx, y)
+    tiltedEllipse(g, x, oy, rx, ry, angle, 'B')
+  }
+  const p = v.tail
+  if (isHeld) {
+    oval(0.5, 7.6, 2.6, 3)
+    // The root goes with the body; the rest hangs down from it, whichever way
+    // the body leans.
+    const [rx, ry] = place(7, 40)
+    path(g, [[rx, ry], [rx + 3.5, ry + 2.3], [rx + 5 + p * 0.5, ry + 4.6], [rx + 4.8 + p, ry + 6.6]], 1.6, 'B')
+  } else {
+    path(g, [place(0, 41), place(0.3 + p * 0.3, 44.5), place(p * 0.8, 47.4)], 1.6, 'B')
+  }
+  oval(0, 32, 9.6, 9.5)
+  oval(0, 36, 10.4, 6.8)
+  const spread = isHeld ? 5.4 : 7.6
+  capsule(g, place(-5, 40), place(-spread, 47.4), 2.3, 'B')
+  capsule(g, place(5, 40), place(spread, 47.4), 2.3, 'B')
+  // Limp: hanging down over the belly, the paws curling in at the wrist. Under
+  // the head, so their tops do not show.
+  for (const side of [-1, 1]) {
+    const x = side * 4.4
+    const arm = [place(x, 25), place(x - side * 0.2, 34), place(x - side * 1.4, 36.4)]
+    path(g, arm, 2.1 + 0.9, 'L', 'B')
+    path(g, arm, 2.1, 'B')
+  }
+  const [hx, hy] = place(0.5, 18.5)
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle })
+  return [hx, hy]
+}
+
+// Held up by the scruff.
+export function hang({ g, v }: PoseArgs): Point {
+  return dangle(g, v, true)
+}
+
+// Let go, on the way down: still dangling as it was held.
+export function fall({ g, v }: PoseArgs): Point {
+  return dangle(g, v, false)
+}
+
+// The moment it lands: squashed flat, legs bent out under it, the tail down
+// on the ground, eyes screwed shut.
+export function land({ g, v }: PoseArgs): Point {
+  const p = v.tail
+  path(g, [[34, 37.5], [40, 38.4], [45 + p, 38.6]], 1.6, 'B')
+  ellipse(g, 27, 34, 11.6, 6, 'B')
+  for (const side of [-1, 1]) {
+    pad(g, 27 + side * 8.5, 38.6, 3.2, 1.6)
+    pad(g, 27 + side * 3.2, 38.9, 2.6, 1.3)
+  }
+  const hx = 27
+  const hy = 22
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true })
+  return [hx, hy]
+}
+
+export const POSES: Record<Kind, (a: PoseArgs) => Point> = {
+  sit,
+  side,
+  run,
+  crouch,
+  pin,
+  stretch,
+  sleep,
+  peek,
+  yarn,
+  laptop,
+  back,
+  hang,
+  fall,
+  land,
+}
+
+/**
+ * g is `res` grid pixels per sprite pixel; eye is in sprite pixels. dx is
+ * where the frame's left edge is against the standard frame's, h its height,
+ * both in sprite pixels.
+ */
+export type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; paint?: Paint }
+
+// Anti-aliasing: the cat is drawn SS times finer still, then each SS×SS
+// block becomes one grid pixel, its colour the blend of what is in it and
+// its opacity how much of it is filled. Edges come out smooth on a screen
+// whose pixels the grid already matches.
+export const SS = 2
+export type Paint = (string | null)[][]
+// Each grid pixel takes the colour of what fills most of it, at the opacity
+// of how much is filled: the few colours that gives keep the tree small, as
+// runs of one colour merge into one box.
+export function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint } {
+  const g = grid(w, h)
+  const paint: Paint = Array.from({ length: h }, () => Array<string | null>(w).fill(null))
+  const full = SS * SS
+  const counts = new Map<Code, number>()
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      counts.clear()
+      let n = 0
+      for (let sy = 0; sy < SS; sy++) {
+        const row = fine[y * SS + sy]
+        if (!row) continue
+        for (let sx = 0; sx < SS; sx++) {
+          const c = row[x * SS + sx]
+          if (!c) continue
+          n++
+          counts.set(c, (counts.get(c) ?? 0) + 1)
+        }
+      }
+      if (n === 0) continue
+      let top: Code | null = null
+      let topN = 0
+      for (const [c, k] of counts) {
+        if (k > topN) {
+          top = c
+          topN = k
+        }
+      }
+      if (!top) continue
+      // The plain grid, for hit tests: what fills over half of it.
+      if (n * 2 > full) g[y]![x] = top
+      paint[y]![x] = n === full ? COLORS[top] : COLORS[top] + ALPHA[n]!
+    }
+  }
+  return { g, paint }
+}
+// Two hex digits of opacity for 0 to 4 quarters filled.
+export const ALPHA = ['00', '40', '80', 'bf', 'ff']
+
+export type PaintRect = { x: number; y: number; w: number; h: number; c: string }
+// A frame's rectangles, kept as long as the frame is: frames come round
+// again from the frame cache, and each is merged into boxes only once.
+export const paintedRects = new WeakMap<Paint, PaintRect[]>()
+export function paintRects(p: Paint): PaintRect[] {
+  const kept = paintedRects.get(p)
+  if (kept) return kept
+  const out = mergeRuns(p)
+  paintedRects.set(p, out)
+  return out
+}
+
+export function compose(v: View): Frame {
+  const isHanging = v.kind === 'hang' || v.kind === 'fall'
+  const w = isHanging ? HANG_W : CW
+  const h = isHanging ? HANG_H : CH
+  const K = RES * SS
+  let g = grid(w * K, h * K)
+  // Mirroring flips the pupils, so a left-facing frame gets them pre-flipped.
+  const pose = (): Point => {
+    scale = K
+    try {
+      return POSES[v.kind]({ g, v, ox: v.ox * v.facing })
+    } finally {
+      scale = 1
+    }
+  }
+  let [ex, ey] = pose()
+  if (v.isPuffed) puff(g, K)
+  if (v.sink > 0) {
+    g = [...grid(w * K, Math.round(Math.min(h, v.sink) * K)), ...g].slice(0, h * K)
+    ey += v.sink
+  }
+  if (v.facing === -1) {
+    for (const row of g) row.reverse()
+    ex = w - ex
+  }
+  rim(g, Math.round(RES) * SS)
+  const out = downsample(g, w * RES, h * RES)
+  return { g: out.g, paint: out.paint, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
+}
+
+// The easter egg, in ticks: the cat ducks behind the prompt, two paws grip
+// its top edge, the head rises slowly, holds, sinks, the paws let go and the
+// cat climbs back up.
+export const DUCK = 6
+export const GRIP = 5
+export const RISE = 20
+export const HOLD = 25
+export const DROP = 16
+export const CLIMB = 6
+export const FACE_TICKS = DUCK + GRIP + RISE + HOLD + DROP + GRIP + CLIMB
+// How far below its full height the head starts, in face pixels.
+export const HIDDEN = 52
+export const FACE_CX = FW / 2
+export const FACE_CY = FH - 14
+
+export type FacePhase = { isCat: true; sink: number } | { isCat: false; dy: number; pawDy: number; hold: number }
+
+export const smooth = (u: number) => u * u * (3 - 2 * u)
+
+export function facePhase(t: number, isStill: boolean): FacePhase {
+  if (isStill) {
+    const isUp = t >= DUCK && t < FACE_TICKS - CLIMB
+    return isUp ? { isCat: false, dy: 0, pawDy: 0, hold: t - DUCK } : { isCat: true, sink: 0 }
+  }
+  let k = t
+  if (k < DUCK) return { isCat: true, sink: Math.min(CH, (k + 1) * 7) }
+  k -= DUCK
+  if (k < GRIP) return { isCat: false, dy: HIDDEN, pawDy: (GRIP - 1 - k) * 2.5, hold: -1 }
+  k -= GRIP
+  if (k < RISE) return { isCat: false, dy: HIDDEN * (1 - smooth((k + 1) / RISE)), pawDy: 0, hold: -1 }
+  k -= RISE
+  if (k < HOLD) return { isCat: false, dy: 0, pawDy: 0, hold: k }
+  k -= HOLD
+  if (k < DROP) return { isCat: false, dy: HIDDEN * smooth((k + 1) / DROP), pawDy: 0, hold: -1 }
+  k -= DROP
+  if (k < GRIP) return { isCat: false, dy: HIDDEN, pawDy: (k + 1) * 2.5, hold: -1 }
+  k -= GRIP
+  return { isCat: true, sink: Math.max(0, CH - (k + 1) * 7) }
+}
+
+export function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
+  const g = grid(FW, FH)
+  const cy = FACE_CY + dy
+  const eyes: Eyes = hold === 12 || hold === 13 ? 'blink' : 'open'
+  head(g, { cx: FACE_CX, cy, s: 2.3, turn: 0, eyes, ox: v.ox, oy: v.oy })
+  // Paws hooked over the prompt's top edge, toes parted by seams.
+  for (const px of [6.5, FW - 6.5]) {
+    const py = FH - 3.6 + pawDy
+    pad(g, px, py, 5.6, 4.2)
+    for (const dx of [-2.2, 0, 2.2]) seam(g, [[px + dx, py + 0.8], [px + dx, py + 4.2]])
+  }
+  rim(g)
+  return { g, eye: [FACE_CX, cy], isFace: true, res: 1, dx: 0, h: FH }
+}
+
+export function ballFrame(spin: number): Grid {
+  const g = grid(BALL, BALL)
+  ellipse(g, 4.5, 4.5, 3.9, 3.9, 'B')
+  for (const k of [0, 1.2]) {
+    const dx = Math.cos(spin + k) * 3
+    const dy = Math.sin(spin + k) * 3
+    path(g, [[4.5 - dx, 4.5 - dy], [4.5 + dx, 4.5 + dy]], 0.5, 'L', 'B')
+  }
+  rim(g)
+  return g
+}
+
+// A puff: three round lumps sitting on the ground, scaled by its life stage.
+export const dustFrames = new Map<number, Grid>()
+export function dustFrame(stage: number): Grid {
+  const cached = dustFrames.get(stage)
+  if (cached) return cached
+  const s = DUST_SIZES[stage] ?? 0
+  const g = grid(DW, DH)
+  const mid = DW / 2
+  ellipse(g, mid - 3.6 * s, DH - 2.4 * s, 2.5 * s, 2.3 * s, 'D')
+  ellipse(g, mid + 3.4 * s, DH - 2.2 * s, 2.3 * s, 2.1 * s, 'D')
+  ellipse(g, mid, DH - 3.4 * s, 3.1 * s, 2.9 * s, 'D')
+  dustFrames.set(stage, g)
+  return g
+}
+
+// Hearts are drawn from fixed patterns, each anchored bottom-centre in the
+// HW×HH box: at a few pixels, scaling a shape only smudges it.
+export const HEART_PATTERNS = [
+  ['.#.#.', '#####', '.###.', '..#..'],
+  ['.....', '.#.#.', '.###.', '..#..'],
+  ['.....', '.....', '.....', '..#..'],
+]
+export const heartFrames = HEART_PATTERNS.map(rows => rows.map(row => [...row].map(c => (c === '#' ? 'R' : null))) as Grid)
+export function heartFrame(stage: number): Grid {
+  // Small as it appears, full for most of its life, small then a dot as it goes.
+  const i = stage < 1 ? 1 : stage < HEART_LIFE - 2 ? 0 : stage < HEART_LIFE - 1 ? 1 : 2
+  return heartFrames[i]!
+}
+
+// The laser dot, with or without the glow round it.
+export const dotFrames = [
+  ['.....', '.XXX.', '.XXX.', '.XXX.', '.....'],
+  ['.YYY.', 'YXXXY', 'YXXXY', 'YXXXY', '.YYY.'],
+].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
+export function dotFrame(glow: boolean): Grid {
+  return dotFrames[glow ? 1 : 0]!
+}
+
+// The butterfly, wings spread and wings folded up.
+export const flyFrames = [
+  ['..K.K..', '..FKF..', '..FKF..', '...K...', '.......'],
+  ['..K.K..', 'FF.K.FF', 'FFFKFFF', '.FFKFF.', '.F.K.F.'],
+].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
+export function flyFrame(isOpen: boolean): Grid {
+  return flyFrames[isOpen ? 1 : 0]!
+}
+
+// A star: a little cross, then a dot as it fades.
+export const starFrames = [
+  ['.S.', 'SSS', '.S.'],
+  ['...', '.S.', '...'],
+].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
+export function starFrame(stage: number): Grid {
+  return starFrames[stage < STAR_LIFE - 3 ? 0 : 1]!
+}
+
+// A grid's rectangles, kept as long as the grid is: the big face's frames,
+// and the fixed pictures of hearts, stars, the dot, the butterfly and dust,
+// which are the same grids every time.
+export const gridRects = new WeakMap<Grid, Rect[]>()
+export function rectsOf(g: Grid): Rect[] {
+  let kept = gridRects.get(g)
+  if (!kept) {
+    kept = rects(g)
+    gridRects.set(g, kept)
+  }
+  return kept
+}
+
+// The ball's rectangles at its last spin: it is drawn afresh only as it turns.
+export let ballSpin = Number.NaN
+export let ballRects: Rect[] = []
+export function ballRectsAt(spin: number): Rect[] {
+  if (spin !== ballSpin) {
+    ballSpin = spin
+    ballRects = rects(ballFrame(spin))
+  }
+  return ballRects
+}
+
+// A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
+// The snow, the props and the cat's place change nothing of the frame.
+export let memoKey = ''
+export let memo: Frame | null = null
+export function frameOf(v: View, isStill: boolean): Frame {
+  const key = JSON.stringify({ ...v, snow: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
+  if (memo && key === memoKey) return memo
+  memoKey = key
+  // Frames come round again (tail, blink, walk cycle): keep the recent ones.
+  const kept = frameCache.get(key)
+  if (kept) {
+    frameCache.delete(key)
+    frameCache.set(key, kept)
+    memo = kept
+    return kept
+  }
+  memo = composeFrame(v, isStill)
+  frameCache.set(key, memo)
+  if (frameCache.size > 96) frameCache.delete(frameCache.keys().next().value!)
+  return memo
+}
+export const frameCache = new Map<string, Frame>()
+export function composeFrame(v: View, isStill: boolean): Frame {
+  let memo: Frame
+  if (v.face < 0) {
+    memo = compose(v)
+    return memo
+  }
+  const phase = facePhase(v.face, isStill)
+  memo = phase.isCat
+    ? compose({ ...INITIAL_VIEW, x: v.x, facing: v.facing, ox: v.ox, oy: v.oy, sink: phase.sink })
+    : bigFace(v, phase.dy, phase.pawDy, phase.hold)
+  return memo
+}
+
+export type Rect = Run<Code>
+
+export function rects(g: Grid): Rect[] {
+  return mergeRuns(g)
+}
