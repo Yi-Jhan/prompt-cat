@@ -19,9 +19,12 @@ const snow = atom({ plugin: 'prompt-cat', key: 'snow' } as const, false)
 const terrain = atom({ plugin: 'prompt-cat', key: 'terrain' } as const, 0)
 // The cat is asleep with nobody near, as it last said: the snow falls in steps.
 const idle = atom({ plugin: 'prompt-cat', key: 'idle' } as const, false)
+const hat = atom({ plugin: 'prompt-cat', key: 'hat' } as const, false)
 
 // The months it snows: December to February.
 const SNOW_MONTHS = new Set([12, 1, 2])
+// The month the cat wears its Santa hat.
+const HAT_MONTH = 12
 const DAY_MS = 86_400_000
 // How many snow fields there are to draw from.
 const TERRAINS = 2_000_000_000
@@ -60,8 +63,10 @@ export const register: Register = on => {
     await update($, idle, () => false)
     await update($, typing, () => 0)
     const now = await $.clock.now()
-    const isWinter = SNOW_MONTHS.has(monthOf(now))
+    const month = monthOf(now)
+    const isWinter = SNOW_MONTHS.has(month)
     await update($, snow, () => isWinter)
+    await update($, hat, () => month === HAT_MONTH)
     // A new conversation gets a snow field of its own; a reload keeps it.
     await update($, terrain, seed => seed || 1 + (Math.floor(now) % TERRAINS))
     return next(e)
@@ -144,6 +149,7 @@ export const register: Register = on => {
       pass: await read($, pass),
       fail: await read($, fail),
       snow: isSnowy,
+      hat: await read($, hat),
     }
     const cat = <Client key="cat" module="./cat.tsx" width={width} height={height} props={props} />
     if (!isSnowy) {

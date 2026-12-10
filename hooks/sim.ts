@@ -557,6 +557,7 @@ export function createCat(env: CatEnv): Cat {
       })),
       face: faceT,
       snow: env.props().snow,
+      hat: env.props().hat,
     }
     let v = poseView(base)
     // Fed up: the tail lashes side to side.

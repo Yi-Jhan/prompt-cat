@@ -13,7 +13,7 @@
 // cat sits on a snow field with snow falling (hooks/snow.tsx). terrain: the
 // seed that field's rises and dips come from, set once for the conversation;
 // 0 before then. idle: the cat last said it is asleep with nobody near, so
-// the snow falls in steps.
+// the snow falls in steps. hat: it is December, so the cat wears a Santa hat.
 declare module 'claude-code' {
   interface PluginState {
     'prompt-cat': {
@@ -27,6 +27,7 @@ declare module 'claude-code' {
       snow: boolean
       terrain: number
       idle: boolean
+      hat: boolean
     }
   }
 }
