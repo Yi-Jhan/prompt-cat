@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { COLORS } from '../hooks/frame'
-import { PH } from '../hooks/geometry'
+import { LEAF, PH, PW, leafFoot, leafTop } from '../hooks/geometry'
+import { rainAt, roofAt } from '../hooks/rain'
 import { when } from './sky'
 
 const COLUMNS = 120
@@ -32,6 +33,7 @@ type Mounted = {
   advance: (ms: number) => Promise<void>
   resize: (t: { columns: number; rows: number; in?: string }) => Promise<void>
   setMotionReduced: (isReduced: boolean) => Promise<void>
+  pointer: (e: { type: 'down' | 'up'; x: number; y: number; fine: { x: number; y: number }; button: 'left'; in: string }) => Promise<void>
   findAll: (q: { type: 'Box'; in: string }) => Promise<unknown>
   drawn: (s: { in: string }) => Promise<unknown>
 }
@@ -177,5 +179,129 @@ test('asleep with nobody near, the rain falls in steps of two ticks, and never r
   expect(asleep).toBeGreaterThanOrEqual(9)
   expect(asleep).toBeLessThanOrEqual(11)
   expect(await changes(ui, 30, cat)).toBeLessThanOrEqual(2)
+  await ui.unmount()
+})
+
+// The cat's leaf (LEAF, geometry.ts), its middle at a column: half its
+// width in columns; how high its top edge is at its highest, at its lowest
+// over the cat's head, and at its tip; how low its near edge comes over the cat's head, and anywhere; in
+// rows.
+const OFFS = Array.from({ length: 81 }, (_, i) => (i - 40) / 40)
+const HALF = LEAF.rx * PW
+const CREST = Math.max(...OFFS.map(leafTop)) * PH
+const ENDS = (LEAF.up - LEAF.lean - LEAF.droop) * PH
+const OVERHEAD = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.5).map(leafTop)) * PH
+const UNDERSIDE = Math.min(...OFFS.filter(off => Math.abs(off) <= 0.45).map(leafFoot)) * PH
+const FLOOR = Math.min(...OFFS.map(leafFoot)) * PH
+
+test('with the cat\'s leaf up the rain that comes down on it ends there, a near drop with its splash; the rest falls as it did', () => {
+  const columns = 120
+  const leaf = 60
+  type Wet = ReturnType<typeof rainAt>[number]
+  const key = (b: Wet) => [b.x, b.y, b.w, b.h, b.c].join()
+  const isUnder = (b: Wet) => Math.abs(b.x - leaf) < 0.4 * HALF
+  const isFar = (b: Wet) => Math.abs(b.x - leaf) > HALF + 2
+  let reached = 0
+  let ended = 0
+  let splashes = 0
+  for (let t = 0; t < 400; t++) {
+    const open = rainAt(t, columns, 3)
+    const kept = rainAt(t, columns, 3, leaf)
+    const was = new Set(open.map(key))
+    // With no leaf, rain falls where its middle would be, down to the ground.
+    reached += open.filter(b => isUnder(b) && b.y < UNDERSIDE - 3 * PH).length
+    for (const b of kept) {
+      // Under the middle of the leaf there is none: what is there is on it,
+      // up on its far edge.
+      if (isUnder(b)) expect(b.y).toBeGreaterThanOrEqual(OVERHEAD - 1.5 * PH)
+      if (was.has(key(b))) continue
+      // What is not as it was ends on the leaf, or splashes on it: no lower
+      // than its sides, no higher than a splash over its top edge.
+      expect(b.y).toBeGreaterThanOrEqual(ENDS - PH)
+      expect(b.y).toBeLessThanOrEqual(CREST + 2 * PH)
+      expect(Math.abs(b.x - leaf)).toBeLessThan(HALF + 6 * PW)
+      ended++
+      if (b.h < PH * 1.5) splashes++
+    }
+    // Away from the leaf, every drop and splash is where it was.
+    expect(kept.filter(isFar).map(key)).toEqual(open.filter(isFar).map(key))
+  }
+  expect(reached).toBeGreaterThan(20)
+  expect(ended).toBeGreaterThan(20)
+  expect(splashes).toBeGreaterThan(3)
+  // No leaf, at -1: the rain is the rain.
+  expect(rainAt(7, columns, 3, -1).map(key)).toEqual(rainAt(7, columns, 3).map(key))
+})
+
+test('the leaf leans away from its stalk: the rain ends lower on the side the cat faces', () => {
+  const mean = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length
+  const sides = (facing: 1 | -1) => {
+    const roofs = Array.from({ length: 400 }, (_, i) => roofAt(56 + i * 0.02, 60, facing)).filter(r => r >= 0)
+    expect(roofs.length).toBeGreaterThan(200)
+    return [mean(roofs.slice(0, roofs.length >> 1)), mean(roofs.slice(roofs.length >> 1))] as const
+  }
+  const [stalk, far] = sides(1)
+  expect(stalk - far).toBeGreaterThan(LEAF.lean * PH)
+  // Facing left it is the other way round.
+  const [low, high] = sides(-1)
+  expect(Math.abs(low - far)).toBeLessThan(PH)
+  expect(Math.abs(high - stalk)).toBeLessThan(PH)
+  // As wide either way, and no leaf at -1.
+  expect(roofAt(60, -1)).toBe(-1)
+})
+
+test('sat in the rain the cat takes its leaf up, and the rain no longer falls under it', { timeoutMs: 120_000 }, async ($, on) => {
+  mock.clock(on, { now: RAINY })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(beside(COLUMNS))
+  await resizeAll(ui, COLUMNS)
+  // The leaf as the cat's Client draws it: the green of it, from where to
+  // where, and how low it comes; nothing while none is up.
+  const leafOf = async () => {
+    const green = (await boxesOf(ui, 'cat')).filter(b => b.props?.backgroundColor === COLORS.g)
+    if (green.length === 0) return null
+    const left = Math.min(...green.map(b => b.props?.left ?? 999))
+    const right = Math.max(...green.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0)))
+    return { left, right, middle: (left + right) / 2, floor: Math.min(...green.map(b => b.props?.bottom ?? 9)) }
+  }
+
+  // At first it only sits.
+  await ui.advance(500)
+  expect(await leafOf()).toBe(null)
+
+  // A ball out in the middle, where the rain falls: it runs there, plays, and
+  // sits; and sat a while, its leaf is up over it.
+  const press = { x: 60, y: 1, fine: { x: 60.5, y: 1.5 }, button: 'left', in: 'cat' } as const
+  await ui.pointer({ type: 'down', ...press })
+  await ui.pointer({ type: 'up', ...press })
+  let leaf = await leafOf()
+  for (let i = 0; i < 900 && !(leaf && leaf.middle > 20 && leaf.right - leaf.left > 2 * HALF - 0.3); i++) {
+    await ui.advance(100)
+    leaf = await leafOf()
+  }
+  expect(leaf).not.toBe(null)
+  const { middle, floor } = leaf!
+  expect(middle).toBeGreaterThan(20)
+  expect(Math.abs(floor - FLOOR)).toBeLessThan(2 * PH)
+
+  // Once the rain has been told: none under the leaf, and still some onto it.
+  await ui.advance(200)
+  let checked = 0
+  let above = 0
+  for (let i = 0; i < 15; i++) {
+    await ui.advance(100)
+    const now = await leafOf()
+    if (!now || now.right - now.left < 2 * HALF - 0.3) break
+    const rain = coloured(await boxesOf(ui, 'rain'))
+    const over = rain.filter(b => Math.abs((b.props?.left ?? 999) - middle) < 0.4 * HALF)
+    expect(over.filter(b => (b.props?.bottom ?? 9) < UNDERSIDE).length).toBe(0)
+    // Its top edge is at the top of the rows the rain has: what comes down
+    // on it shows toward its sides, where the edge is lower.
+    above += rain.filter(b => Math.abs((b.props?.left ?? 999) - middle) < HALF && (b.props?.bottom ?? 0) >= ENDS - PH).length
+    checked++
+  }
+  expect(checked).toBeGreaterThan(5)
+  expect(above).toBeGreaterThan(0)
   await ui.unmount()
 })

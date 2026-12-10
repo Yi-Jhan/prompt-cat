@@ -25,6 +25,28 @@ export const SNOW_SINK = 1
 // The field, tinted blue so it still reads on a light theme.
 export const SNOW_FIELD = '#d3dfee'
 
+// The leaf the cat holds over itself in the rain like an umbrella, in sprite
+// pixels: the cat draws it (frame.ts) and says where it is and which way it
+// faces (sim.ts), and the rain's drops end on it (rain.tsx). A big leaf, its
+// top face tipped toward us, and no neat oval: round and deep on the side
+// its stalk is, it leans down across the cat's head and droops to a blunt tip
+// on the far side, where the rain runs off; its near edge comes down in lobes,
+// and its far one has a fold in it. cx: its middle, from the left of a
+// sitting cat's frame, the cat facing right; rx: half its width; ry: half
+// its height as it is seen, where it is deepest; up: how high its middle is
+// over the ground; lean: how much lower each side is than the one before;
+// droop: how much further the tip hangs; tipX, tipUp: under the tip.
+export const LEAF = { cx: 26, rx: 22, ry: 5.2, up: 40.4, lean: 3, droop: 4, tipX: 44.6, tipUp: 32.3 } as const
+// The line through its middle, and half its height, `off` of the way from its
+// middle to a side (-1 the stalk's side, 1 the tip).
+const leafMid = (off: number) => LEAF.up - LEAF.lean * off - LEAF.droop * Math.pow(Math.max(0, off), 2)
+// Narrower toward the tip, and the tip blunt: a rounded end, not a point.
+const leafSpan = (off: number) => LEAF.ry * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(off), off > 0 ? 3 : 2))) * (off > 0 ? 1 - 0.35 * off * off : 1)
+/** How high the leaf's far edge, its top as it is seen, is over the ground there: a fold in it, toward the stalk. */
+export const leafTop = (off: number) => leafMid(off) + leafSpan(off) * (1 - 0.28 * Math.exp(-Math.pow((off + 0.42) / 0.07, 2)))
+/** How high its near edge, the lower as it is seen, is over the ground there: three lobes of it. */
+export const leafFoot = (off: number) => leafMid(off) - leafSpan(off) * (0.72 + 0.4 * Math.abs(Math.sin(Math.PI * (1.5 * off + 0.25))))
+
 // What each box runs past its size, so boxes that meet leave no gap where
 // their edges are rounded (to 0.001 here, then to the screen's pixels). Kept
 // far under a pixel: a box run half a pixel over, as 0.02 of a cell was,

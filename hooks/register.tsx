@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, Timer } from 'claude-code'
 
-import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
+import { LEASE_MS, REGION_ROWS, facingOf, idleOf, rowsOf, shelterOf } from './region'
 import type { CatProps, RainProps, SnowProps, SnowmanProps } from './props'
 import { monthOf, seedAt, skyOf, snowLies } from './weather'
 import { tallyOf, workOf } from './work'
@@ -23,6 +23,10 @@ const terrain = atom({ plugin: 'prompt-cat', key: 'terrain' } as const, 0)
 // The cat is asleep with nobody near, as it last said: the snow and the rain
 // fall in steps.
 const idle = atom({ plugin: 'prompt-cat', key: 'idle' } as const, false)
+// Where the cat's leaf is, as it last said (-1: none): the rain ends on it.
+const shelter = atom({ plugin: 'prompt-cat', key: 'shelter' } as const, -1)
+// Which way the cat faced as it said so: the leaf leans away from its stalk.
+const facing = atom({ plugin: 'prompt-cat', key: 'facing' } as const, 1)
 const hat = atom({ plugin: 'prompt-cat', key: 'hat' } as const, false)
 
 // The month the cat wears its Santa hat.
@@ -48,6 +52,7 @@ export const register: Register = on => {
     held = REGION_ROWS
     await inOrder(() => update($, rows, () => REGION_ROWS))
     await update($, idle, () => false)
+    await update($, shelter, () => -1)
     await update($, typing, () => 0)
     const now = await $.clock.now()
     // A new conversation gets a seed of its own; a reload keeps it. From it
@@ -99,13 +104,19 @@ export const register: Register = on => {
 
   // The cat asks for rows: the region is held there until LEASE_MS past its
   // last ask, each ask replacing the last one's deadline. The same word says
-  // whether it is idle, handed on to the snow and the rain.
+  // whether it is idle, handed on to the snow and the rain, and where its
+  // leaf is, handed on to the rain.
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'cat') return next(e)
     const asked = rowsOf(e.data)
     if (asked === undefined) return next(e)
     const isIdle = idleOf(e.data)
     if (isIdle !== undefined) await update($, idle, was => (was === isIdle ? was : isIdle))
+    const under = shelterOf(e.data)
+    if (under !== undefined) await update($, shelter, was => (was === under ? was : under))
+    const way = facingOf(e.data)
+    // Only under a leaf does it matter: a cat turning as it walks says nothing new.
+    if (way !== undefined && under !== undefined && under >= 0) await update($, facing, was => (was === way ? was : way))
     lapse?.cancel()
     lapse =
       asked > REGION_ROWS
@@ -167,7 +178,7 @@ export const register: Register = on => {
     const seed = await read($, terrain)
     const snowProps: SnowProps = { terrain: seed, thaw: isThaw, idle: isIdle }
     const snowmanProps: SnowmanProps = { terrain: seed, thaw: isThaw }
-    const rainProps: RainProps = { idle: isIdle }
+    const rainProps: RainProps = { idle: isIdle, shelter: await read($, shelter), facing: await read($, facing) }
     const sky = isSnowy
       ? [
           <Client key="snowman" module="./snowman.tsx" width={width} height={height} props={snowmanProps} />,

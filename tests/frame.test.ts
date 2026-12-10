@@ -19,6 +19,8 @@ import {
   propBoxes,
 } from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
+import { LEAF, PH, leafFoot, leafTop } from '../hooks/geometry'
+import { REGION_ROWS } from '../hooks/region'
 import { MAX_PRINTS } from '../hooks/sim'
 
 // What holds of every pose whatever its shapes are tuned to, so a sprite can
@@ -450,4 +452,91 @@ test('the snow stands over the top of the head, higher at each stage, and the he
     expect(Math.max(...changed)).toBeLessThan(bare.eye[1] * f.res)
   }
   expect(capRise(0)).toBe(0)
+})
+
+// The leaf a sitting cat holds over itself in the rain.
+const leafOf = (over: Partial<View>) => {
+  const f = frameOf({ ...INITIAL_VIEW, rain: true, headDy: 1, ...over }, false)
+  const green = f.g.flatMap((row, y) => row.flatMap((c, x) => (c === 'g' ? [[x, y] as const] : [])))
+  const xs = green.map(p => p[0])
+  const ys = green.map(p => p[1])
+  return { f, green, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }
+}
+
+test('the leaf is a wide oval over the head, wider than it and leaning away from its stalk, the stalk up close by the side of the head, inside the rows the region has', () => {
+  expect(leafOf({ leaf: 0 }).green.length).toBe(0)
+  for (const hat of [false, true]) {
+    const { f, green, left, right, top, bottom } = leafOf({ leaf: 2, hat })
+    expect(green.length).toBeGreaterThan(300)
+    // Where LEAF says it is: the rain ends on it there.
+    const px = (n: number) => n / f.res
+    const rows = f.g.length
+    expect(Math.abs(px((left + right + 1) / 2) + f.dx - LEAF.cx)).toBeLessThan(1)
+    expect(Math.abs(px(right - left + 1) - 2 * LEAF.rx)).toBeLessThan(1.5)
+    // Its edges, a way along it: neither is level, and it is lower away from
+    // the stalk.
+    const edges = [-0.7, -0.35, 0, 0.35, 0.7].map(off => {
+      const x = Math.round((LEAF.cx + off * LEAF.rx - f.dx) * f.res)
+      const ys = green.filter(p => p[0] === x).map(p => p[1])
+      const upper = px(rows - Math.min(...ys))
+      const lower = px(rows - Math.max(...ys) - 1)
+      expect(Math.abs(upper - leafTop(off))).toBeLessThan(1.5)
+      expect(Math.abs(lower - leafFoot(off))).toBeLessThan(1.5)
+      return upper
+    })
+    expect(edges[0]! - edges[4]!).toBeGreaterThan(LEAF.lean)
+    // Its tip, the lowest of it, on the side away from the stalk: where the
+    // cat says the rain runs off.
+    const at = (x: number, up: number) => f.g[rows - 1 - Math.floor(up * f.res)]?.[Math.floor((x - f.dx) * f.res)]
+    expect(at(LEAF.tipX, LEAF.tipUp + 1)).toBe('g')
+    expect(at(LEAF.tipX, LEAF.tipUp - 1.2) == null).toBe(true)
+    expect(Math.abs(px(rows - bottom - 1) - LEAF.tipUp)).toBeLessThan(1.5)
+    expect(LEAF.tipX).toBeGreaterThan(LEAF.cx + 0.7 * LEAF.rx)
+    // Rain pooled on it.
+    expect(f.g.flat().filter(c => c === 'w').length).toBeGreaterThan(10)
+    // Over the head all of it is clear of the skull, and it is out past the
+    // head on both sides.
+    const over = green.filter(p => Math.abs(px(p[0]) - f.eye[0]) < 8)
+    expect(Math.max(...over.map(p => px(p[1])))).toBeLessThan(f.eye[1] - 9.6)
+    expect(px(left)).toBeLessThan(f.eye[0] - 11.8)
+    expect(px(right)).toBeGreaterThan(f.eye[0] + 11.8)
+    // Its veins and its stalk, a deeper green: veins inside the oval, and the
+    // stalk down from it past the side of the head to the chest.
+    const deep = f.g.flatMap((row, y) => row.flatMap((c, x) => (c === 'r' ? [[x, y] as const] : [])))
+    expect(deep.filter(p => p[1] <= bottom).length).toBeGreaterThan(30)
+    const stalk = deep.filter(p => p[1] > bottom)
+    expect(Math.max(...stalk.map(p => px(p[1])))).toBeGreaterThan(f.eye[1] + 9.6)
+    const beside = stalk.filter(p => px(p[1]) > f.eye[1] - 8 && px(p[1]) < f.eye[1])
+    expect(beside.length).toBeGreaterThan(20)
+    // By the head's edge: nowhere near the eye on that side.
+    expect(beside.every(p => px(p[0]) < f.eye[0] - 10.5)).toBe(true)
+    expect(beside.some(p => px(p[0]) > f.eye[0] - 14)).toBe(true)
+    // Under the region's top, all of the frame.
+    const first = f.g.findIndex(row => row.some(c => c !== null))
+    expect(first).toBe(top)
+    expect(px(rows - first) * PH).toBeLessThan(REGION_ROWS)
+    // Drawn at its best, with room to spare.
+    expect(boxesWithin(f, TREE_BOXES - 12).length).toBe(boxesWithin(f, Infinity).length)
+  }
+})
+
+test('facing the other way the leaf is the other way round, its stalk on the other side', () => {
+  const right = leafOf({ leaf: 2 })
+  const left = leafOf({ leaf: 2, facing: -1 })
+  const w = right.f.g[0]!.length
+  expect(left.left).toBe(w - 1 - right.right)
+  expect(left.right).toBe(w - 1 - right.left)
+  expect(left.top).toBe(right.top)
+})
+
+test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {
+  const rising = leafOf({ leaf: 1, headDy: 0 })
+  const up = leafOf({ leaf: 2 })
+  expect(rising.green.length).toBeGreaterThan(40)
+  // Narrow and tall, to one side of the head.
+  expect(rising.right - rising.left).toBeLessThan(rising.bottom - rising.top)
+  expect(rising.right / rising.f.res + rising.f.dx).toBeLessThan(rising.f.eye[0] - 4 + rising.f.dx)
+  // The frames are as tall as each other: the cat does not jump as it comes up.
+  expect(rising.f.g.length).toBe(up.f.g.length)
+  expect(rising.f.g.length - rising.top).toBeLessThanOrEqual(up.f.g.length - up.top + 2)
 })

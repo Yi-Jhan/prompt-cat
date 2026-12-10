@@ -3,7 +3,7 @@ import type { ClientModule } from 'claude-code'
 import { startFall } from './fall'
 import type { Fall } from './fall'
 import { hash } from './field'
-import { PH, PW, SEAM, SNOW_EDGE, round } from './geometry'
+import { LEAF, PH, PW, SEAM, SNOW_EDGE, leafTop, round } from './geometry'
 import { RAIN_DEFAULTS, propsOf } from './props'
 import { REGION_ROWS } from './region'
 import type { RainProps } from './props'
@@ -52,11 +52,11 @@ const across = (columns: number) => Math.floor(columns / PW) * PW
 
 // A splash at a tick of its short life, about the sprite pixel a drop landed
 // on: a dab on the ground, two specks thrown up and out, then down further
-// out, fainter.
-function splash(x: number, age: number): Wet[] {
-  if (age === 0) return [{ x: x - PW, y: 0, w: 3 * PW, h: PH, c: NEAR }]
+// out, fainter. base: how high what it landed on is (rows).
+function splash(x: number, age: number, base = 0): Wet[] {
+  if (age === 0) return [{ x: x - PW, y: base, w: 3 * PW, h: PH, c: NEAR }]
   const out = age + 1
-  const up = age === 1 ? PH : 0
+  const up = base + (age === 1 ? PH : 0)
   const c = NEAR + (age === 1 ? 'c0' : '70')
   return [
     { x: x - out * PW, y: up, w: PW, h: PH, c },
@@ -64,11 +64,29 @@ function splash(x: number, age: number): Wet[] {
   ]
 }
 
+// The leaf the cat holds over itself (LEAF, geometry.ts), its middle at
+// column `shelter`, the cat facing `facing`: how high its top is where a drop
+// bound for `landing` crosses it (rows), or -1 where the drop passes it by.
+// The leaf leans, lower away from its stalk, which is on the cat's left as
+// it faces right: so which way it faces says which side is the low one. The
+// drop slants, so it is over the leaf a little to the right of where it
+// would have landed.
+export function roofAt(landing: number, shelter: number, facing = 1): number {
+  if (shelter < 0) return -1
+  const off = ((landing + LEAF.up * PH * SLANT - shelter) / (LEAF.rx * PW)) * (facing < 0 ? -1 : 1)
+  if (Math.abs(off) >= 1) return -1
+  return Math.round(leafTop(off)) * PH
+}
+
 // What shows of the rain at a tick, over a region so many columns by rows.
 // Each drop falls at its own pace, slanting, to somewhere new every time
 // round; a near one is longer and faster, and where it lands it splashes.
-// Worked out from the tick alone.
-function rainAt(t: number, columns: number, rows: number): Wet[] {
+// Worked out from the tick alone. shelter: the middle of the cat's leaf
+// (column), -1 for none: a drop that comes down on it ends there, a near one
+// with its splash on the leaf, and is not seen again until its next time
+// round, which comes when it would have. facing: which way the cat under it
+// faces, 1 right or -1 left.
+export function rainAt(t: number, columns: number, rows: number, shelter = -1, facing = 1): Wet[] {
   const out: Wet[] = []
   // Only over the message box: none lands past its sides.
   const room = columns - 2 * SNOW_EDGE
@@ -84,15 +102,23 @@ function rainAt(t: number, columns: number, rows: number): Wet[] {
     const lap = Math.floor(begun / cycle)
     const age = begun - lap * cycle
     const landing = across(SNOW_EDGE + hash(i, 5 + lap) * room)
-    if (age >= fall) {
+    const roof = roofAt(landing, shelter, facing)
+    if (roof >= 0) {
+      // On the leaf: it lands sooner, and higher.
+      const hit = Math.ceil((RAIN_TOP - roof) / speed)
+      if (age >= hit) {
+        if (isNear && age < hit + SPLASH_TICKS) out.push(...splash(across(landing + roof * SLANT), age - hit, roof))
+        continue
+      }
+    } else if (age >= fall) {
       out.push(...splash(landing, age - fall))
       continue
     }
-    // The drop's foot, on the sprite's pixels; what of it is over the ground
-    // and inside the rows shows, unless that is a stub of it: a drop is
-    // longer than a splash is high.
+    // The drop's foot, on the sprite's pixels; what of it is over the ground,
+    // or the leaf, and inside the rows shows, unless that is a stub of it: a
+    // drop is longer than a splash is high.
     const foot = Math.round((RAIN_TOP - (age + 1) * speed) / PH) * PH
-    const bottom = Math.max(0, foot)
+    const bottom = Math.max(roof, 0, foot)
     const top = Math.min(rows, foot + length)
     if (top - bottom < MIN_DROP * PH) continue
     out.push({ x: across(landing + bottom * SLANT), y: bottom, w: PW, h: top - bottom, c: isNear ? NEAR : FAR })
@@ -115,7 +141,7 @@ const rain: ClientModule<RainProps, Fall> = (props, surface) => {
   // Placed up from the region's bottom edge, which stays put as the region
   // grows or shrinks. Far drops first, the near ones and their splashes over
   // them. The cat is drawn over all of it, by its own Client.
-  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS)
+  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing)
   const box = (b: Wet) => (
     <Box
       position="absolute"

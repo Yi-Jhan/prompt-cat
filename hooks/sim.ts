@@ -1,6 +1,6 @@
 import type { ClientPointerEvent } from 'claude-code'
 
-import { PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round } from './geometry'
+import { LEAF, PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round } from './geometry'
 import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 import type { CatMessage } from '../types'
 import type { CatProps } from './props'
@@ -364,6 +364,15 @@ export const SPRAY = 9
 // edge, and how far under it (sprite pixels).
 export const DRIP_OUT = 1.5
 export const DRIP_UNDER = 4
+// Sat in the rain this long (ticks), it takes a leaf up over itself: so many
+// ticks on its way up, and as many on its way down before what it does next.
+// Under it the cat gets no wetter, and the rain runs off the leaf's low
+// corner, a drop every so many ticks: it gathers there first, a bead so many
+// ticks before it falls, and full so many before.
+export const LEAF_AFTER = 20
+export const LEAF_RISE = 2
+export const LEAF_DRIP = 16
+export const LEAF_BEAD = [6, 3] as const
 export const SHED_FLING = 2
 export const FLING_OUT = 0.3
 export const FLING_UP = 0.1
@@ -458,6 +467,8 @@ export function createCat(env: CatEnv): Cat {
   let askedRows = REGION_ROWS
   let askedAt = 0
   let saidIdle = false
+  let saidShelter = -1
+  let saidFacing: 1 | -1 = 1
 
   // A press on empty space, until it is let go (a ball) or dragged (a dot).
   let press: { x: number; y: number } | null = null
@@ -494,6 +505,8 @@ export function createCat(env: CatEnv): Cat {
   let wetT = 0
   let dripT = 0
   let dripSide: 1 | -1 = 1
+  /** Ticks it has sat in the rain, this time. */
+  let leafT = 0
 
   const rand = () => {
     sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
@@ -684,13 +697,36 @@ export function createCat(env: CatEnv): Cat {
     if (stage > 0) scatter(SPRAY, true, i => (i % 2 === 0 ? 2 : 1))
   }
 
+  // Sitting in the rain, the leaf it holds over itself: none at first, then
+  // on its way up, then up; and down again in time for what it does next,
+  // or for falling asleep, which it does when it would have.
+  const leafStage = (): 0 | 1 | 2 => {
+    if (sim.pose !== 'sit' || leafT < LEAF_AFTER) return 0
+    const left = Math.min(sim.idle, env.props().busy ? Infinity : SLEEP_TICKS - sim.quiet)
+    if (left <= 1) return 0
+    return leafT < LEAF_AFTER + LEAF_RISE || left <= 1 + LEAF_RISE ? 1 : 2
+  }
+
+  // Where the leaf is while it is up, for the rain to end on: its middle
+  // (column), or -1.
+  const shelter = () => (leafStage() === 2 ? round(round(sim.x) + (sim.facing === 1 ? LEAF.cx : CW - LEAF.cx) * PW) : -1)
+
   // The rain on it, by how it was last drawn: wetter by the tick, whatever it
   // does, until it shakes; and wet enough, a head that is up and still drips,
   // a drop let go from one side of it and then the other. Not asleep: a
-  // sleeping cat is not drawn again but to breathe.
+  // sleeping cat is not drawn again but to breathe. Under its leaf it gets no
+  // wetter and its head does not drip: the rain runs off the leaf's edge.
   const stepWet = () => {
+    leafT = isRaining() && sim.pose === 'sit' ? leafT + 1 : 0
     if (!isRaining()) {
       wetT = 0
+      return
+    }
+    if (shown.leaf === 2) {
+      if (++dripT < LEAF_DRIP) return
+      dripT = 0
+      // From where the bead hung, full, under the leaf's corner.
+      clumps.push({ x: shown.x + (shown.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW, y: (LEAF.tipUp - 2) * PH, vx: 0, vy: 0, size: 2 })
       return
     }
     if (!isSoaked()) wetT++
@@ -1044,12 +1080,17 @@ export function createCat(env: CatEnv): Cat {
   const tellRegion = () => {
     const rows = neededRows()
     const idle = isIdle()
+    const under = shelter()
     const isDue = rows > REGION_ROWS && now - askedAt >= RENEW_TICKS
-    if (rows === askedRows && idle === saidIdle && !isDue) return
+    // Which way it faces is said only under a leaf, which leans by it.
+    const isTurned = under >= 0 && sim.facing !== saidFacing
+    if (rows === askedRows && idle === saidIdle && under === saidShelter && !isTurned && !isDue) return
     askedRows = rows
     saidIdle = idle
+    saidShelter = under
+    saidFacing = sim.facing
     askedAt = now
-    env.tell(ask(rows, idle))
+    env.tell(ask(rows, idle, under, sim.facing))
   }
 
   // Held by the scruff: the scruff at the hand, the feet no lower than the
@@ -1660,6 +1701,17 @@ export function createCat(env: CatEnv): Cat {
           begin('shed', SHED_TICKS)
         }
       },
+      // In the rain, under its leaf, ducked a little; and at the leaf's low
+      // corner the drop that is gathering to fall, hung under it.
+      view: v => {
+        const leaf = leafStage()
+        if (leaf === 0) return v
+        const held = { ...v, leaf, headDy: leaf === 2 ? 2 : 0 }
+        if (leaf !== 2 || dripT < LEAF_DRIP - LEAF_BEAD[0]) return held
+        const size = dripT < LEAF_DRIP - LEAF_BEAD[1] ? 1 : 2
+        const tip = v.x + (v.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW
+        return { ...held, clumps: [...v.clumps, { x: round(tip - (size * PW) / 2), y: round((LEAF.tipUp - size) * PH), size }] }
+      },
     },
     lick: {
       work: 'type-over',
@@ -1954,6 +2006,7 @@ export function createCat(env: CatEnv): Cat {
       // No snow falls and no rain: none gathers, and what had is gone.
       capT = 0
       wetT = 0
+      leafT = 0
       clumps = []
       syncWork()
       tellRegion()

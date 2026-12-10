@@ -1,4 +1,4 @@
-import { CELL_ASPECT, SNOW_FIELD, clamp, mergeRuns } from './geometry'
+import { CELL_ASPECT, LEAF, SNOW_FIELD, clamp, leafFoot, leafTop, mergeRuns } from './geometry'
 import type { Run } from './geometry'
 
 // How the cat looks: its shapes, each pose and prop drawn onto a grid of
@@ -108,6 +108,9 @@ export type Code =
   | 'J'
   | 'V'
   | 'Z'
+  | 'g'
+  | 'r'
+  | 'w'
 type Grid = (Code | null)[][]
 export type Point = readonly [number, number]
 
@@ -159,6 +162,11 @@ export const COLORS: Record<Code, string> = {
   J: '#9b7a55',
   V: '#a9bcd6',
   Z: '#3f9e4a',
+  // The leaf it holds over itself in the rain: its blade; its stalk and its
+  // veins, a deeper green; the rain pooled on it, paler than the rain.
+  g: '#45b84c',
+  r: '#2b8a3a',
+  w: '#a9c9ef',
 }
 
 // ---------------------------------------------------------------------------
@@ -246,6 +254,18 @@ function capsule(g: Canvas, a: Point, b: Point, r: number, c: Code, only?: Code)
 
 function path(g: Canvas, points: readonly Point[], r: number, c: Code, only?: Code) {
   for (let i = 1; i < points.length; i++) capsule(g, points[i - 1]!, points[i]!, r, c, only)
+}
+
+// A smooth bow from a to b, drawn toward c as it leaves a and toward d as it
+// comes to b: the points along it, close enough to be drawn as a path with
+// no corner showing.
+function bowed(a: Point, c: Point, d: Point, b: Point, steps = 20): Point[] {
+  return Array.from({ length: steps + 1 }, (_, i): Point => {
+    const t = i / steps
+    const u = 1 - t
+    const w = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t] as const
+    return [w[0] * a[0] + w[1] * c[0] + w[2] * d[0] + w[3] * b[0], w[0] * a[1] + w[1] * c[1] + w[2] * d[1] + w[3] * b[1]]
+  })
 }
 
 function triangle(g: Canvas, a: Point, b: Point, c: Point, code: Code) {
@@ -690,6 +710,8 @@ export type View = {
   prints: { x: number; row: 0 | 1; s: number }[]
   /** Snow falling off its head, or in the rain the drops off a wet cat: left edge in columns, bottom in rows, side in sprite pixels. */
   clumps: { x: number; y: number; size: 1 | 2 }[]
+  /** Sitting in the rain, the leaf it holds over itself: 0 none, 1 on its way up or down, 2 up. */
+  leaf: 0 | 1 | 2
 }
 
 export const INITIAL_VIEW: View = {
@@ -727,6 +749,7 @@ export const INITIAL_VIEW: View = {
   cap: 0,
   prints: [],
   clumps: [],
+  leaf: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -734,6 +757,55 @@ export const INITIAL_VIEW: View = {
 // ---------------------------------------------------------------------------
 
 type PoseArgs = { g: Canvas; v: View; ox: number }
+
+// The veins of the leaf, out from where they meet to its edge: how far along
+// it each ends (-1 the stalk's side, 1 the tip), and on which edge, the far
+// (1) or the near (-1).
+const VEINS: readonly (readonly [number, 1 | -1])[] = [[-0.97, 1], [0.97, -1], [-0.52, -1]]
+
+// Half the stalk's thickness (sprite pixels).
+const STALK = 1
+
+// The leaf a sitting cat holds over itself in the rain, like an umbrella: a
+// big leaf on a slender stalk, the stalk in both paws before its chest and up
+// close by the side of its head, all but straight, to under the leaf. Up (2): the
+// leaf over its head, its top face tipped toward us, round on the stalk's
+// side and drooping to a tip on the other, its near edge in lobes (LEAF,
+// geometry.ts: the rain ends on it); veins out from its middle, and a little
+// rain pooled there. On its way up or down (1): held the same, the leaf on
+// edge beside its head. No rim round it: it is not black. Drawn once the
+// head is, hat and all: where they meet, the leaf and its stalk are over the
+// hat.
+function leaf(g: Canvas, stage: 1 | 2) {
+  // The paws that hold it, the near one over the stalk and the far one under.
+  const paws = () => {
+    limb(g, [27.5, 33.5], [22.6, 30.6], 2)
+    limb(g, [23.5, 33.5], [19.2, 28.8], 2.1)
+  }
+  if (stage === 1) {
+    path(g, bowed([20.8, 33.5], [16, 28], [13.4, 21], [12.8, 14.5]), STALK, 'r')
+    tiltedEllipse(g, 10.6, 7.4, 9.2, 3.3, 1.25, 'g')
+    capsule(g, [13.2, 13.6], [8.4, 1.6], 0.4, 'r', 'g')
+    paws()
+    return
+  }
+  const { cx, rx } = LEAF
+  const off = (px: number) => (px - cx) / rx
+  // The stalk first: the leaf lies over where it comes up under it. All
+  // but straight, a slight bow in it, close by the side of the head.
+  // Just outside the head's rim: over the end of a hat's brim, all of it.
+  path(g, bowed([20.8, 33.5], [13.6, 27], [11.2, 10], [16.5, 1.5]), STALK, 'r')
+  const box = [cx - rx, CH - LEAF.up - LEAF.ry - LEAF.lean - 1, cx + rx, CH - LEAF.up + LEAF.lean + LEAF.droop + 2] as const
+  paint(g, box, (px, py) => Math.abs(off(px)) < 1 && CH - py <= leafTop(off(px)) && CH - py >= leafFoot(off(px)), 'g')
+  const hub: Point = [cx - 2.5, CH - (leafTop(-0.11) + leafFoot(-0.11)) / 2 - 0.6]
+  for (const [along, edge] of VEINS) {
+    capsule(g, hub, [cx + along * rx, CH - (edge === 1 ? leafTop(along) : leafFoot(along))], 0.3, 'r', 'g')
+  }
+  // Rain pooled where the veins meet, a glint on it.
+  ellipse(g, hub[0] + 2.6, hub[1] - 0.2, 4.2, 1.6, 'w', 'g')
+  ellipse(g, hub[0] + 1.4, hub[1] - 0.7, 1.1, 0.45, 'H', 'w')
+  paws()
+}
 
 function sit({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
@@ -770,6 +842,7 @@ function sit({ g, v, ox }: PoseArgs): Point {
       limb(g, [21.5, 29], [15.5 + v.pawT * 1.5, 20.5], 2.1)
       break
     default:
+      if (v.leaf !== 0) leaf(g, v.leaf)
       break
   }
   return [hx, hy]
@@ -1548,20 +1621,23 @@ function coverOf(p: Paint, c: string, ahead: ReadonlySet<string>, within: readon
 // ears, fur on end and the rim round them all reach past the frame, and were
 // cut off at its edge. A whole number of grid pixels (even, at RES 1.5).
 const MARGIN = 4
+// The margin over a frame with the leaf in it, which lies over the ears.
+const LEAF_MARGIN = 8
 
 function compose(v: View): Frame {
   const isHanging = v.kind === 'hang' || v.kind === 'fall'
   // The frame the pose is drawn for, and the canvas with its margin.
   const w = isHanging ? HANG_W : CW
   const h = isHanging ? HANG_H : CH
+  const over = v.leaf !== 0 ? LEAF_MARGIN : MARGIN
   const W = w + 2 * MARGIN
-  const H = h + MARGIN
+  const H = h + over
   const K = RES * SS
-  const drawn = canvas(W * K, H * K, K, MARGIN, MARGIN)
+  const drawn = canvas(W * K, H * K, K, MARGIN, over)
   // Mirroring flips the pupils, so a left-facing frame gets them pre-flipped.
   const [px, py] = POSES[v.kind]({ g: drawn, v, ox: v.ox * v.facing })
   let ex = px + MARGIN
-  let ey = py + MARGIN
+  let ey = py + over
   if (v.isPuffed) puff(drawn)
   // Sunk, blank rows go on top: no shapes are drawn past here. Sunk as far as
   // the frame is tall, all of it is gone, what is in the margin over it too.

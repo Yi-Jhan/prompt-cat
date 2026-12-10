@@ -10,8 +10,9 @@ import type { CatMessage } from '../types'
 //
 // The same word says whether the cat is idle: asleep with nobody near. The
 // hooks module hands that on to the snow (snow.tsx) and the rain (rain.tsx),
-// which then fall in steps. One word for both, as a second post in the same
-// frame would replace the first.
+// which then fall in steps. And where the leaf is that the cat holds over
+// itself in the rain, handed on to the rain, whose drops end on it. One word
+// for all of it, as a second post in the same frame would replace the first.
 // ---------------------------------------------------------------------------
 
 // The region with nothing asking for more.
@@ -45,8 +46,8 @@ export const rowsFor = (needs: RegionNeeds): number =>
     needs.tall ? TALL_ROWS : 0,
   )
 
-/** The cat's word, as it is posted. */
-export const ask = (rows: number, idle: boolean): CatMessage => ({ rows, idle })
+/** The cat's word, as it is posted. shelter: the middle of its leaf (column), or -1 with none up; facing: which way the cat faces. */
+export const ask = (rows: number, idle: boolean, shelter = -1, facing: 1 | -1 = 1): CatMessage => ({ rows, idle, shelter, facing })
 
 /**
  * The rows a posted message asks for, whole and within what the region may
@@ -64,4 +65,19 @@ export const idleOf = (data: unknown): boolean | undefined => {
   if (typeof data !== 'object' || data === null) return undefined
   const { idle } = data as { idle?: unknown }
   return typeof idle === 'boolean' ? idle : undefined
+}
+
+/** Where a posted message says the cat's leaf is (column), -1 for none, or undefined where it does not say. */
+export const shelterOf = (data: unknown): number | undefined => {
+  if (typeof data !== 'object' || data === null) return undefined
+  const { shelter } = data as { shelter?: unknown }
+  if (typeof shelter !== 'number' || !Number.isFinite(shelter)) return undefined
+  return shelter < 0 ? -1 : shelter
+}
+
+/** Which way a posted message says the cat faces, 1 right or -1 left, or undefined where it does not say. */
+export const facingOf = (data: unknown): 1 | -1 | undefined => {
+  if (typeof data !== 'object' || data === null) return undefined
+  const { facing } = data as { facing?: unknown }
+  return facing === 1 || facing === -1 ? facing : undefined
 }
