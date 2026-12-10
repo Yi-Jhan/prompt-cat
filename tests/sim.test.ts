@@ -3,7 +3,8 @@ import type { ClientPointerType } from 'claude-code'
 
 import type { CatMessage } from '../types'
 import type { View } from '../hooks/frame'
-import { createCat } from '../hooks/sim'
+import { CAP_STAGES } from '../hooks/frame'
+import { CAP_AT, MAX_PRINTS, PRINT_EDGE, PRINT_FILL, PRINT_THIN, STRIDE, createCat } from '../hooks/sim'
 import type { Pose } from '../hooks/sim'
 import { CAT_DEFAULTS } from '../hooks/props'
 import type { CatProps } from '../hooks/props'
@@ -240,4 +241,194 @@ test('the same seed is the same cat; another seed, another', () => {
   }
   expect(trace(7)).toBe(trace(7))
   expect(trace(8)).not.toBe(trace(7))
+})
+
+// ---------------------------------------------------------------------------
+// Snow: the paw prints it leaves in the field, and what gathers on its head.
+// ---------------------------------------------------------------------------
+
+const EDGE = PRINT_EDGE - 0.001
+
+/** Ticks on until it is in a pose; whether it came to it within so many. */
+const until = (c: ReturnType<typeof aCat>, pose: Pose, most = 6_000) => {
+  for (let i = 0; i < most && c.cat.pose() !== pose; i++) c.cat.tick()
+  return c.cat.pose() === pose
+}
+
+// How far filled in a print is by its turn to go alone: the last of a full trail.
+const byTurn = (newer: number) => (newer >= MAX_PRINTS - PRINT_THIN ? 2 : newer >= MAX_PRINTS - 2 * PRINT_THIN ? 1 : 0)
+
+test('walking over snow it leaves paw prints behind it, a near foot and a far foot by turns; over bare ground, none', () => {
+  const c = aCat()
+  c.setProps({ snow: true })
+  expect(until(c, 'walk')).toBe(true)
+  const before = c.view().prints.length
+  c.run(24)
+  const { prints, x } = c.view()
+  expect(prints.length).toBeGreaterThanOrEqual(before + 3)
+  const walked = prints.slice(-3)
+  // By turns, a stride apart, on the field and none ahead of its fore feet.
+  expect(walked[0]!.row).not.toBe(walked[1]!.row)
+  expect(walked[1]!.row).not.toBe(walked[2]!.row)
+  expect(Math.abs(Math.abs(walked[2]!.x - walked[1]!.x) - STRIDE)).toBeLessThan(0.25)
+  for (const p of prints) {
+    expect(p.x).toBeGreaterThan(EDGE)
+    expect(p.x).toBeLessThan(c.size.columns - EDGE)
+    expect(p.x).toBeLessThan(x + 8)
+  }
+
+  // The same cat over bare ground: the same walk, and nothing left behind.
+  const bare = aCat()
+  expect(until(bare, 'walk')).toBe(true)
+  bare.run(24)
+  expect(bare.view().x).toBe(x)
+  expect(bare.views.every(v => v.prints.length === 0)).toBe(true)
+})
+
+test('galloping over snow it leaves prints in pairs, and a long trail is only its last, thinning out behind', () => {
+  const c = aCat()
+  c.setProps({ snow: true })
+  c.run(5)
+  c.click(110, 1.5)
+  c.run(10)
+  expect(c.view().kind).toBe('run')
+  const first = c.view().prints
+  expect(first.length).toBeGreaterThanOrEqual(4)
+  // A pair: a far foot's and a near foot's, three sprite pixels apart.
+  expect(first[0]!.row).toBe(1)
+  expect(first[1]!.row).toBe(0)
+  expect(Math.abs(first[1]!.x - first[0]!.x)).toBeLessThan(0.5)
+
+  c.run(50)
+  const trail = c.view().prints
+  expect(trail.length).toBe(MAX_PRINTS)
+  expect(c.views.every(v => v.prints.length <= MAX_PRINTS)).toBe(true)
+  // Oldest first: the newest fresh, the oldest nearly gone.
+  expect(trail[trail.length - 1]!.s).toBe(0)
+  expect(trail[0]!.s).toBe(2)
+  expect(trail.map(p => p.s)).toEqual(trail.map((_, i) => byTurn(trail.length - 1 - i)))
+})
+
+test('let go from up high it lands on all four feet, and over snow leaves the four prints', () => {
+  const c = aCat()
+  c.setProps({ snow: true })
+  c.run(5)
+  c.click(60, 1.5)
+  c.run(30)
+  const [x, y] = c.onCat()
+  c.pointer('down', x, y)
+  c.pointer('move', x + 1, y - 0.5)
+  expect(c.cat.pose()).toBe('carry')
+  c.pointer('move', 80, 1)
+  c.run(5)
+  const before = c.view().prints.length
+  // Carried, it leaves none.
+  expect(c.view().prints.filter(p => p.x > 70).length).toBe(0)
+  c.pointer('up', 80, 1)
+  c.pointer('leave', 80, 1)
+  expect(until(c, 'land', 60)).toBe(true)
+  const landed = c.view().prints.filter(p => p.x > 70)
+  expect(landed.length).toBe(4)
+  expect(landed.filter(p => p.row === 0).length).toBe(2)
+  expect(c.view().prints.length).toBeLessThanOrEqual(Math.min(MAX_PRINTS, before + 4))
+})
+
+for (const [sky, thaw] of [['while it snows', false], ['under a clear sky', true]] as const) {
+  test(`${sky}, prints fill in and are gone: ${!thaw}`, () => {
+    const c = aCat()
+    c.setProps({ snow: true, thaw })
+    c.run(5)
+    c.click(110, 1.5)
+    c.pointer('leave', 110, 1.5)
+    c.run(60)
+    expect(c.view().prints.length).toBe(MAX_PRINTS)
+    // Left alone it falls asleep, and walks no more.
+    c.run(4_000)
+    expect(c.cat.pose()).toBe('sleep')
+    const asleep = c.view().prints
+    c.run(PRINT_FILL[2] + 1)
+    if (thaw) {
+      // Nothing fills them: they lie as they were, the newest still fresh.
+      expect(asleep.length).toBeGreaterThan(0)
+      expect(c.view().prints).toEqual(asleep)
+      expect(c.views.every(v => v.prints.every((p, i) => p.s === byTurn(v.prints.length - 1 - i)))).toBe(true)
+    } else {
+      expect(c.view().prints).toEqual([])
+      // On their way they were fainter than their turn alone made them.
+      expect(c.views.some(v => v.prints.some((p, i) => p.s > byTurn(v.prints.length - 1 - i)))).toBe(true)
+    }
+  })
+}
+
+test('asleep while it snows, snow gathers on its head: a dusting, a mound, a heap; woken, it falls off in clumps', () => {
+  const c = aCat()
+  c.setProps({ snow: true })
+  expect(until(c, 'sleep')).toBe(true)
+  const from = c.views.length
+  c.run(CAP_AT[2] + 5)
+  expect(c.view().kind).toBe('sleep')
+  expect(c.view().cap).toBe(CAP_STAGES)
+  // It only grows as it sleeps, a stage at a time.
+  const stages = c.views.slice(from).map(v => v.cap)
+  expect(stages.every((s, i) => i === 0 || s === stages[i - 1] || s === stages[i - 1]! + 1)).toBe(true)
+  expect(c.views.slice(from).every(v => v.clumps.length === 0)).toBe(true)
+
+  // A click: it wakes with a stretch, head down, and the snow is off.
+  const woke = c.views.length
+  c.click(...c.onCat(0.4))
+  expect(c.cat.pose()).toBe('wake')
+  c.run(8)
+  expect(c.view().kind).toBe('stretch')
+  expect(c.view().cap).toBe(0)
+  const falling = c.views.slice(woke).filter(v => v.clumps.length > 0)
+  expect(falling[0]!.clumps.length).toBe(CAP_STAGES + 1)
+  // Drawn bowed, it never has snow on its head.
+  expect(c.views.every(v => v.cap === 0 || v.kind !== 'stretch')).toBe(true)
+  // The clumps fall, and are gone at the field.
+  const heights = falling.map(v => Math.max(...v.clumps.map(k => k.y)))
+  expect(heights[heights.length - 1]!).toBeLessThan(heights[0]!)
+  c.run(30)
+  expect(c.view().clumps).toEqual([])
+})
+
+for (const [sky, props] of [
+  ['under a clear winter sky', { snow: true, thaw: true }],
+  ['in the rain', { rain: true }],
+  ['out of winter', {}],
+] as const) {
+  test(`${sky} nothing gathers on its head, asleep or awake`, () => {
+    const c = aCat()
+    c.setProps(props)
+    expect(until(c, 'sleep')).toBe(true)
+    c.run(CAP_AT[2] + 5)
+    expect(c.views.every(v => v.cap === 0 && v.clumps.length === 0)).toBe(true)
+  })
+}
+
+test('snow on its head stays through a walk and is off at a gallop; the cat is the same cat for it', () => {
+  const c = aCat()
+  c.setProps({ snow: true })
+  const dry = aCat()
+  let walkedCapped = false
+  for (let i = 0; i < 6_000; i++) {
+    c.cat.tick()
+    dry.cat.tick()
+    walkedCapped ||= c.cat.pose() === 'walk' && c.view().cap > 0
+  }
+  expect(walkedCapped).toBe(true)
+  // Its snow and its prints change nothing of what it does.
+  expect(c.cat.pose()).toBe(dry.cat.pose())
+  expect(c.view().x).toBe(dry.view().x)
+  // Never on a head that is down, turned away, in the air or behind the prompt.
+  const bare = new Set(['run', 'pin', 'stretch', 'peek', 'back', 'hang', 'fall', 'land'])
+  expect(c.views.every(v => v.cap === 0 || (!bare.has(v.kind) && v.lift === 0 && v.sink === 0 && !v.isPuffed))).toBe(true)
+  // Capped again, a ball: it gallops off and the snow stays behind.
+  expect(until(c, 'sleep')).toBe(true)
+  c.run(CAP_AT[0] + 5)
+  expect(c.view().cap).toBeGreaterThan(0)
+  c.click(110, 1.5)
+  c.run(3)
+  expect(c.view().kind).toBe('run')
+  expect(c.view().cap).toBe(0)
+  expect(c.view().clumps.length).toBeGreaterThan(0)
 })

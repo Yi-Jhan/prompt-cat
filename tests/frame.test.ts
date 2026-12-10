@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import {
+  CAP_STAGES,
   COLORS,
   DUST_SIZES,
   FACE_RES,
@@ -12,11 +13,13 @@ import {
   TREE_BOXES,
   ballAt,
   boxesWithin,
+  capRise,
   dustAt,
   frameOf,
   propBoxes,
 } from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
+import { MAX_PRINTS } from '../hooks/sim'
 
 // What holds of every pose whatever its shapes are tuned to, so a sprite can
 // be redrawn without these changing. Every pose is listed: a new one does not
@@ -358,4 +361,69 @@ test('all that may be about a galloping cat at once, smooth, is counted: a ball 
   const plainBall = Math.max(...SPINS.map(spin => propBoxes(ballAt(spin), true).length))
   const plainPuff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, 'D'), true).length))
   expect(plainBall + 4 * plainPuff).toBeLessThanOrEqual(80)
+})
+
+// ---------------------------------------------------------------------------
+// Snow gathered on the head.
+// ---------------------------------------------------------------------------
+
+// White as the snow is: on a cat with its eyes shut, nothing else.
+const whites = (v: Partial<View>) => frameOf({ ...INITIAL_VIEW, eyes: 'closed', ...v }, false).g.flat().filter(c => c === 'H').length
+
+// Every way a head is drawn that keeps its snow (sim.ts), the side-on head of a lick among them.
+const CAPPED: [string, Partial<View>][] = [
+  ['sit', {}],
+  ['licking', { paw: 'lick', headDy: 1 }],
+  ['side', { kind: 'side', turn: 0.6 }],
+  ['sleep', { kind: 'sleep' }],
+  ['yarn', { kind: 'yarn' }],
+  ['laptop', { kind: 'laptop' }],
+  ['crouch', { kind: 'crouch' }],
+]
+
+for (const [name, pose] of CAPPED) {
+  test(`${name}: snow on its head, more of it at each stage, bare-headed and hatted, each way round`, () => {
+    for (const hat of [false, true]) {
+      for (const facing of [1, -1] as const) {
+        let last = whites({ ...pose, hat, facing })
+        expect(last).toBe(0)
+        for (let cap = 1; cap <= CAP_STAGES; cap++) {
+          const now = whites({ ...pose, hat, facing, cap })
+          expect(now).toBeGreaterThan(last)
+          last = now
+        }
+      }
+    }
+  })
+
+  // The most a capped cat is drawn with: hatted, eyes open, a full trail of
+  // prints and the clumps of a shed about it.
+  test(`${name}: capped and hatted, with a full trail of prints, it is still drawn at its best`, () => {
+    for (let cap = 1; cap <= CAP_STAGES; cap++) {
+      const f = frameOf({ ...INITIAL_VIEW, ...pose, hat: true, cap }, false)
+      const room = TREE_BOXES - 1 - MAX_PRINTS - (CAP_STAGES + 1)
+      expect(boxesWithin(f, room).length).toBe(boxesWithin(f, Infinity).length)
+      expect(boxesWithin(f, room).length).toBeLessThanOrEqual(room)
+    }
+  })
+}
+
+test('the snow stands over the top of the head, higher at each stage, and the head under it is as it was', () => {
+  const top = (cap: number) => frameOf({ ...INITIAL_VIEW, cap }, false).g.findIndex(row => row.some(c => c === 'H' || c === 'B'))
+  const bare = frameOf({ ...INITIAL_VIEW }, false)
+  let last = Number.POSITIVE_INFINITY
+  for (let cap = 1; cap <= CAP_STAGES; cap++) {
+    const f = frameOf({ ...INITIAL_VIEW, cap }, false)
+    // The snow's top: no lower than the stage before, and under the ears' tips.
+    const snowTop = f.g.findIndex(row => row.includes('H'))
+    expect(snowTop).toBeLessThanOrEqual(last)
+    expect(snowTop).toBeGreaterThan(top(0))
+    last = snowTop
+    expect(capRise(cap)).toBeGreaterThan(capRise(cap - 1))
+    // Its eye where it was, and every pixel of the cat but its crown's as it was.
+    expect(f.eye).toEqual(bare.eye)
+    const changed = f.g.flatMap((row, y) => row.map((c, x) => (c !== bare.g[y]![x] ? y : -1)).filter(y => y >= 0))
+    expect(Math.max(...changed)).toBeLessThan(bare.eye[1] * f.res)
+  }
+  expect(capRise(0)).toBe(0)
 })

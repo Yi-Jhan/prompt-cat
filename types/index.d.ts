@@ -12,8 +12,10 @@
 // that passed and failed. snow: snow lies in this conversation (hooks/weather.ts:
 // it snows in most from December to February, and always at Christmas), so
 // the cat sits on a snow field (hooks/snow.tsx), a snowman standing in it
-// (hooks/snowman.tsx). thaw: that snow lies under a clear winter sky, so it
-// has settled thinner and none falls; never without snow. rain: it rains in this conversation (now and
+// (hooks/snowman.tsx); the cat's walking leaves paw prints in it, and while
+// it falls it gathers on the cat's head. thaw: that snow lies under a clear
+// winter sky, so it has settled thinner and none falls: no more gathers and
+// the prints stay; never without snow. rain: it rains in this conversation (now and
 // then, in any month), so rain falls about the cat (hooks/rain.tsx)
 // and its running kicks up water. Never both. terrain: the conversation's
 // seed, set once for it and 0 before then: its sky is drawn from it, and the

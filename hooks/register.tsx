@@ -131,6 +131,7 @@ export const register: Register = on => {
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
     const height = await read($, rows)
     const isSnowy = await read($, snow)
+    const isThaw = await read($, thaw)
     const isRainy = await read($, rain)
     const props: CatProps = {
       busy: await read($, busy),
@@ -141,6 +142,7 @@ export const register: Register = on => {
       pass: await read($, pass),
       fail: await read($, fail),
       snow: isSnowy,
+      thaw: isThaw,
       rain: isRainy,
       hat: await read($, hat),
     }
@@ -163,7 +165,6 @@ export const register: Register = on => {
     // engine draws. The rain: its drops alone.
     const isIdle = await read($, idle)
     const seed = await read($, terrain)
-    const isThaw = await read($, thaw)
     const snowProps: SnowProps = { terrain: seed, thaw: isThaw, idle: isIdle }
     const snowmanProps: SnowmanProps = { terrain: seed, thaw: isThaw }
     const rainProps: RainProps = { idle: isIdle }

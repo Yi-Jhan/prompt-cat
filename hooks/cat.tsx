@@ -11,6 +11,8 @@ import {
   FW,
   HH,
   INITIAL_VIEW,
+  PRINT_ROWS,
+  PRINT_SHADES,
   RES,
   STAR,
   TICK_MS,
@@ -92,6 +94,28 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     />
   ) : null
 
+  // Its paw prints in the snow: dents in the field, which lies under them in
+  // the snow's own drawing. The far feet's lie under the cat, which stands in
+  // front of them; the near feet's over it, in the strip its feet are sunk
+  // in. A box each; the cat is drawn with the boxes they leave.
+  const trodden = isSnowy ? (v.prints ?? []) : []
+  const print = (p: View['prints'][number]) => {
+    // Not `h`: that is what a Box is made with.
+    const { w: wide, h: tall, y: up } = PRINT_ROWS[p.row] ?? PRINT_ROWS[0]
+    return (
+      <Box
+        position="absolute"
+        left={round(p.x - (wide * PW) / 2)}
+        bottom={round(up * PH)}
+        width={round(wide * PW + SEAM)}
+        height={round(tall * PH + SEAM)}
+        backgroundColor={PRINT_SHADES[p.s] ?? PRINT_SHADES[0]}
+      />
+    )
+  }
+  const farPrints = trodden.filter(p => p.row === 1).map(print)
+  const nearPrints = trodden.filter(p => p.row !== 1).map(print)
+
   // The frame's boxes, at the best quality that leaves the drawing no more
   // than `room` of them: each of its pixels pw by ph, its left edge at `left`.
   const drawn = (room: number, left: number, base: number, pw: number, ph: number) =>
@@ -110,8 +134,10 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     const left = clamp(v.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
     return (
       <Box width="100%" height="100%">
-        {drawn(TREE_BOXES - 1, left, 0, FPW / frame.res, FPH / frame.res)}
+        {farPrints}
+        {drawn(TREE_BOXES - trodden.length - 1, left, 0, FPW / frame.res, FPH / frame.res)}
         {sunk}
+        {nearPrints}
       </Box>
     )
   }
@@ -140,22 +166,34 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     ...(dot ? rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH)) : []),
     ...(fly ? rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH)) : []),
     ...(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH))),
+    // Snow off its head, falling: a box a clump, the field's colour.
+    ...(v.clumps ?? []).map(c => (
+      <Box
+        position="absolute"
+        left={round(c.x)}
+        bottom={round(c.y)}
+        width={round(c.size * PW + SEAM)}
+        height={round(c.size * PH + SEAM)}
+        backgroundColor={COLORS.A}
+      />
+    )),
   ]
   // The cat comes first. The ball and the dust are smooth where the cat is
   // still drawn at its best beside them; where it would not be they are plain,
   // and the cat is drawn with the boxes all that is about it leaves.
   const count = (isPlain: boolean) =>
     (rolled ? propBoxes(rolled, isPlain).length : 0) + puffs.reduce((n, { p }) => n + propBoxes(p, isPlain).length, 0)
-  const most = TREE_BOXES - fixed.length - 1
+  const most = TREE_BOXES - fixed.length - trodden.length - 1
   const isPlain = boxesWithin(frame, Infinity).length > most - count(false)
   const room = most - count(isPlain)
-  const under = puffs.flatMap(({ d, p }) => soft(p, isPlain, d.x, d.y))
+  const under = [...farPrints, ...puffs.flatMap(({ d, p }) => soft(p, isPlain, d.x, d.y))]
   const over = [...(rolled && ball ? soft(rolled, isPlain, ball.x, ball.y) : []), ...fixed]
   return (
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
       {under}
       {drawn(room, v.x + dx * PW, v.lift ?? 0, PW / RES, PH / RES)}
       {sunk}
+      {nearPrints}
       {over}
     </Box>
   )

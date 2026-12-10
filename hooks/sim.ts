@@ -1,11 +1,12 @@
 import type { ClientPointerEvent } from 'claude-code'
 
-import { PH, PW, clamp, round } from './geometry'
+import { PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round } from './geometry'
 import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 import type { CatMessage } from '../types'
 import type { CatProps } from './props'
 import {
   BALL,
+  CAP_STAGES,
   CH,
   CW,
   DOT,
@@ -29,9 +30,10 @@ import {
   STAR_LIFE,
   TICK_MS,
   at,
+  capRise,
   frameOf,
 } from './frame'
-import type { Point, View } from './frame'
+import type { Kind, Point, View } from './frame'
 
 // How the cat behaves: what it does on each tick and with the pointer, and
 // what it asks of the region. It reaches where it runs only through its
@@ -319,6 +321,29 @@ export const SLEEP_HEART_EVERY = 14
 export const TWITCH_TICKS = 3
 // While the cat needs a taller region it asks again this often (ticks).
 export const RENEW_TICKS = RENEW_MS / TICK_MS
+// Paw prints, where snow lies. Walking, a print each time it has gone this
+// far (columns), under its fore feet (sprite pixels from its left), a near
+// foot's and a far foot's by turns: the hind feet step into them.
+export const STRIDE = 7 * PW
+export const WALK_PAW = 32
+// The most there are: the oldest go as new ones come, the last of them
+// fainter, so a long trail thins out behind it. Each is a box of the cat's
+// drawing, which has few to spare at a gallop, hatted.
+export const MAX_PRINTS = 24
+export const PRINT_THIN = 4
+// None at the field's ends, where it is too thin to take one (columns in).
+export const PRINT_EDGE = SNOW_EDGE + SNOW_TAPER / 2
+// While it snows a print fills in: fainter after this many ticks, fainter
+// again, and gone. Under a clear sky nothing fills it.
+export const PRINT_FILL = [450, 700, 900] as const
+// Snow gathers on its head while it snows and the head is up, still or
+// nearly: after this many ticks a dusting, then a mound, then a heap.
+export const CAP_AT = [80, 300, 700] as const
+// What its head may be doing with snow on it; any other way, it is off.
+const BEARS_SNOW: ReadonlySet<Kind> = new Set(['sit', 'side', 'sleep', 'yarn', 'laptop', 'crouch'])
+// Off its head it falls in clumps (rows a tick, a tick), gone at the field.
+export const CLUMP_FALL = 0.04
+export const CLUMP_GONE = 0.3
 export const TAIL_SEQ = [0, 1, 1, 0, -1, -1]
 export const BOB = [0, 1, 1, 0, 0, -1, -1, 0]
 
@@ -430,6 +455,18 @@ export function createCat(env: CatEnv): Cat {
   let fallVy = 0
   // Ticks the region stays ready to carry: the pointer was over the cat.
   let readyT = 0
+  /** Paw prints in the snow, oldest first: middle column, the near feet's row or the far, ticks snowed on. */
+  let prints: { x: number; row: 0 | 1; age: number }[] = []
+  // Walking: how far since the last print, whose turn the next is, where it
+  // stood a tick ago and whether it was off the ground then.
+  let stride = 0
+  let printRow: 0 | 1 = 0
+  let groundX = 0
+  let wasAloft = false
+  /** Ticks of snow gathered on its head. */
+  let capT = 0
+  /** Clumps of it falling off: middle column, rows up, velocity, side in sprite pixels. */
+  let clumps: { x: number; y: number; vx: number; vy: number; size: 1 | 2 }[] = []
 
   const rand = () => {
     sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
@@ -519,6 +556,96 @@ export function createCat(env: CatEnv): Cat {
     return { x: round(f.x - (FLY_W * PW) / 2), y: round(y - (FLY_H * PH) / 2), isOpen }
   }
 
+  // Where a foot is, from how far along the sprite it is drawn (sprite pixels).
+  const footX = (px: number) => sim.x + (sim.facing === 1 ? px : CW - px) * PW
+
+  // A print where a foot came down: only in snow, and not at the field's ends.
+  const addPrint = (x: number, row: 0 | 1) => {
+    if (!env.props().snow) return
+    if (x < PRINT_EDGE || x > env.size().columns - PRINT_EDGE) return
+    prints.push({ x, row, age: 0 })
+    if (prints.length > MAX_PRINTS) prints.shift()
+  }
+
+  // The prints of a tick gone by: walking, one a stride; falling snow fills
+  // the old ones in. A gallop and a landing leave their own (gallop,
+  // advanceLeap, stepDrop).
+  const stepPrints = () => {
+    const moved = Math.abs(sim.x - groundX)
+    const isAloft = lift > 0
+    // On its feet, at a walk: not carried or falling, not in a leap or just
+    // down from one, and no faster than it edges up on a butterfly.
+    const isAfoot = !isAloft && !wasAloft && carry === null && sim.pose !== 'drop'
+    groundX = sim.x
+    wasAloft = isAloft
+    if (!env.props().snow) {
+      if (prints.length > 0) prints = []
+      stride = 0
+      return
+    }
+    if (isAfoot && moved > 0 && moved <= 2.5 * WALK_STEP) {
+      stride += moved
+      if (stride >= STRIDE) {
+        stride = 0
+        addPrint(footX(WALK_PAW), printRow)
+        printRow = printRow === 0 ? 1 : 0
+      }
+    }
+    if (prints.length === 0 || env.props().thaw) return
+    for (const p of prints) p.age++
+    if (prints[0]!.age >= PRINT_FILL[2]) prints = prints.filter(p => p.age < PRINT_FILL[2])
+  }
+
+  // How far a print is filled in: by the snow on it, and the oldest of a full
+  // trail by their turn to go.
+  const printStage = (age: number, newer: number) =>
+    Math.max(
+      age >= PRINT_FILL[1] ? 2 : age >= PRINT_FILL[0] ? 1 : 0,
+      newer >= MAX_PRINTS - PRINT_THIN ? 2 : newer >= MAX_PRINTS - 2 * PRINT_THIN ? 1 : 0,
+    )
+
+  // Snow falls, and gathers: not in the thaw.
+  const isSnowing = () => env.props().snow && !env.props().thaw
+  const capStage = () => CAP_AT.filter(t => capT >= t).length
+  // A head drawn so keeps its snow: up and still enough, on the ground, and
+  // no hand stroking it.
+  const bearsSnow = (v: View) =>
+    BEARS_SNOW.has(v.kind) && v.lift === 0 && v.sink === 0 && !v.isPuffed && v.face < 0 && petHold === 0
+
+  // Off its head, all of it: clumps fall from where the head is now, more
+  // the more had gathered, spread across it and thrown a little apart.
+  const dropCap = () => {
+    const stage = capStage()
+    capT = 0
+    if (stage === 0) return
+    const f = frameOf(shown, env.isMotionReduced())
+    const [ex, ey] = f.eye
+    const x = shown.x + (f.dx + ex) * PW
+    const y = (f.h - (ey - 9)) * PH + shown.lift
+    for (let i = 0; i <= stage; i++) {
+      const out = i / stage - 0.5
+      clumps.push({ x: x + out * 1.1, y, vx: out * 0.14, vy: -0.02 * (1 - Math.abs(out)), size: i % 2 === 0 ? 2 : 1 })
+    }
+  }
+
+  const stepClumps = () => {
+    if (clumps.length === 0) return
+    for (const c of clumps) {
+      c.vy += CLUMP_FALL
+      c.x += c.vx
+      c.y -= c.vy
+    }
+    clumps = clumps.filter(c => c.y > CLUMP_GONE)
+  }
+
+  // The snow on its head, by how it was last drawn: gathering, or off.
+  const stepCap = () => {
+    stepClumps()
+    if (!isSnowing()) capT = 0
+    else if (!bearsSnow(shown)) dropCap()
+    else if (capT < CAP_AT[CAP_STAGES - 1]!) capT++
+  }
+
   const view = (): View => {
     const busy = env.props().busy
     const y = yarnState
@@ -559,10 +686,14 @@ export function createCat(env: CatEnv): Cat {
       snow: env.props().snow,
       rain: env.props().rain,
       hat: env.props().hat,
+      prints: prints.map((p, i) => ({ x: round(p.x), row: p.row, s: printStage(p.age, prints.length - 1 - i) })),
+      clumps: clumps.map(c => ({ x: round(c.x - (c.size * PW) / 2), y: round(c.y), size: c.size })),
     }
     let v = poseView(base)
     // Fed up: the tail lashes side to side.
     if ((sim.pose === 'flick' || flickT > 0) && v.kind !== 'sleep') v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
+    // What has gathered on its head, where the head as drawn now keeps it.
+    if (capT >= CAP_AT[0] && bearsSnow(v)) v = { ...v, cap: capStage() }
     // A click on the cat: a short, pleased squint over whatever it is doing.
     return happyT > 0 && v.eyes !== 'closed' ? { ...v, eyes: 'happy' } : v
   }
@@ -707,6 +838,18 @@ export function createCat(env: CatEnv): Cat {
     dust.push({ x: foot + 1.1 * back, y: 0.05, age: -1, drift: 0.18 * back })
   }
 
+  // A tick of a gallop. The hind feet push off in its second frame: two
+  // puffs, and over snow their prints; the fore feet come down in its
+  // fourth, and leave theirs.
+  const gallop = () => {
+    const frame = sim.t % 4
+    if (frame !== 1 && frame !== 3) return
+    if (frame === 1) kickDust()
+    const [far, near] = frame === 1 ? [0, 1] : [2, 3]
+    addPrint(footX(GALLOP[frame]!.feet[far]![0]), 1)
+    addPrint(footX(GALLOP[frame]!.feet[near]![0]), 0)
+  }
+
   // Puffs drift back and up a little, then are gone.
   const stepDust = () => {
     if (dust.length === 0) return
@@ -741,7 +884,7 @@ export function createCat(env: CatEnv): Cat {
       sim.facing = d > 0 ? 1 : -1
       sim.x += step * sim.facing
       y.isMoving = true
-      if (step === RUN_STEP && sim.t % 4 === 1) kickDust()
+      if (step === RUN_STEP) gallop()
       return
     }
     sim.x = want
@@ -764,6 +907,9 @@ export function createCat(env: CatEnv): Cat {
     lift = 0
     fly = null
     hunt = null
+    // It ducks behind the prompt: what had gathered on its head is left there.
+    capT = 0
+    clumps = []
     faceT = 0
     tellRegion()
   }
@@ -910,6 +1056,9 @@ export function createCat(env: CatEnv): Cat {
     fallLift = 0
     for (const side of [-1, 1]) {
       dust.push({ x: sim.x + (27 + side * 6) * PW, y: 0, age: 0, drift: 0.12 * side })
+      // Over snow, all four feet: the outer two nearer, the inner two beyond.
+      addPrint(sim.x + (27 + side * 8.5) * PW, 0)
+      addPrint(sim.x + (27 + side * 3.2) * PW, 1)
     }
     begin('land', LAND_TICKS)
   }
@@ -1062,6 +1211,9 @@ export function createCat(env: CatEnv): Cat {
     lift = 0
     l.cool = LEAP_COOL
     l.pt = 0
+    // Down on its fore paws, side by side: over snow, their prints.
+    addPrint(pawX() - 1.5 * PW, 1)
+    addPrint(pawX() + 1.5 * PW, 0)
     return true
   }
 
@@ -1106,7 +1258,7 @@ export function createCat(env: CatEnv): Cat {
       sim.facing = d > 0 ? 1 : -1
       sim.x += RUN_STEP * sim.facing
       l.isRunning = true
-      if (sim.t % 4 === 1) kickDust()
+      gallop()
       return undefined
     }
     // Near and low enough: stalk it.
@@ -1142,7 +1294,8 @@ export function createCat(env: CatEnv): Cat {
   const perchSpot = (): Point => {
     const f = frameOf(shown, env.isMotionReduced())
     const [ex, ey] = f.eye
-    return [shown.x + (f.dx + ex) * PW, (f.h - (ey - 8)) * PH + (FLY_H * PH) / 2]
+    // On whatever snow has gathered there.
+    return [shown.x + (f.dx + ex) * PW, (f.h - (ey - 8 - capRise(shown.cap))) * PH + (FLY_H * PH) / 2]
   }
 
   const startBug = () => {
@@ -1691,6 +1844,9 @@ export function createCat(env: CatEnv): Cat {
       lift = 0
       fly = null
       hunt = null
+      // No snow falls: none gathers, and what had is gone.
+      capT = 0
+      clumps = []
       syncWork()
       tellRegion()
       return push()
@@ -1701,6 +1857,8 @@ export function createCat(env: CatEnv): Cat {
     stepHearts()
     stepFly()
     stepStars()
+    stepPrints()
+    stepCap()
     if (petHold > 0) petHold--
     if (grumpyT > 0) grumpyT--
     if (flickT > 0) flickT--

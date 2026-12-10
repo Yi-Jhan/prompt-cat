@@ -12,12 +12,13 @@ import type { PluginState } from 'claude-code'
 type Kept = PluginState['prompt-cat']
 
 /**
- * What the cat is handed: what Claude is up to, whether it snows or rains,
- * and whether it is December.
+ * What the cat is handed: what Claude is up to, whether snow lies and whether
+ * that is the thaw (none falling, so none gathers on its head and none fills
+ * its prints in), whether it rains, and whether it is December.
  * typing only says whether something is being changed now: the cat does not
  * count, and a count going from one to two would redraw it for nothing.
  */
-export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | 'snow' | 'rain' | 'hat'> & { typing: boolean }
+export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | 'snow' | 'thaw' | 'rain' | 'hat'> & { typing: boolean }
 
 /**
  * What the snow is handed: its field's seed, whether it is the thaw (the
@@ -39,6 +40,7 @@ export const CAT_DEFAULTS: CatProps = {
   pass: 0,
   fail: 0,
   snow: false,
+  thaw: false,
   rain: false,
   hat: false,
 }

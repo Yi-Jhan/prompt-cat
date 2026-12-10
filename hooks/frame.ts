@@ -48,6 +48,39 @@ export const FLY_H = 5
 export const STAR = 3
 export const STAR_LIFE = 10
 
+// A paw print in the snow, of a near foot and of a far one, further back and
+// so higher and smaller: how wide and tall its dent is, and how far up from
+// the region's bottom edge it lies, in sprite pixels. The near ones are in
+// the strip the cat's feet sink into, in front of it; the far ones over the
+// strip, behind the cat, and no higher than the field is deep at its
+// shallowest.
+export const PRINT_ROWS = [
+  { w: 3, h: 0.85, y: 0.15 },
+  { w: 2.4, h: 0.8, y: 1.6 },
+] as const
+// A print's colour as it fills in: fresh, a shade deeper than the field's
+// own; then fainter, twice.
+export const PRINT_SHADES = ['#93a9c8', '#93a9c8a6', '#93a9c859'] as const
+
+// Snow gathered on the head, at each stage it gathers in: how far it lies to
+// each side, how high it stands, and how high its middle is over the head's,
+// in the head's pixels. A dusting on the crown, then a mound between the
+// ears, then one that fills the dip between them.
+const CAPS = [
+  [2.8, 1.1, 9.3],
+  [3.8, 1.9, 9.6],
+  [4.8, 3.2, 10.2],
+] as const
+/** The most snow a head gathers: its last stage. */
+export const CAP_STAGES = CAPS.length
+// A head's top over its middle, front on, in its pixels.
+const CROWN = 9.6
+/** How far gathered snow stands over the top of a head, in sprite pixels. */
+export const capRise = (stage: number): number => {
+  const cap = CAPS[stage - 1]
+  return cap ? cap[1] + cap[2] - CROWN : 0
+}
+
 export type Code =
   | 'B'
   | 'L'
@@ -106,8 +139,9 @@ export const COLORS: Record<Code, string> = {
   C: '#9ad0ff',
   // Stars from a happy spin.
   S: '#ffe066',
-  // Snow: the strip the feet sink into, and what running over it kicks up.
-  // The field and the flakes are the snow's own drawing (snow.tsx).
+  // Snow: the strip the feet sink into, what running over it kicks up, and
+  // the clumps that fall off its head. The field and the flakes are the
+  // snow's own drawing (snow.tsx).
   A: SNOW_FIELD,
   // Water: what running in the rain kicks up, the blue of the near drops
   // (rain.tsx).
@@ -342,6 +376,8 @@ type HeadSpec = {
   isTongueOut?: boolean
   /** A Santa hat, worn over the sprite-left ear (side on, the near one). */
   isHatted?: boolean
+  /** Snow gathered on it: the stage, 0 for none. */
+  cap?: number
 }
 
 // Turns a point about (cx, cy) by angle (radians, clockwise on screen).
@@ -416,8 +452,20 @@ const EAR_FLAT_ANGLE = Math.PI / 3
 // cone's top, where the tip turns over; bob: the bobble.
 type Hat = { brim: [Point, Point]; bend: Point; bob: Point }
 
-function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat) {
+// How much of the snow a head gathers its hat does, on the turn of its tip.
+const HAT_CAP = 0.75
+
+// cap: the stage of the snow gathered on it, 0 for none.
+function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat, cap = 0) {
   const r = 1.5 * s
+  // Snow on its top, first: the turn of the tip then covers all of it but
+  // what stands over the hat. Beside the hat's own white fur, the snow on
+  // the head alone would read as more brim.
+  const snow = CAPS[cap - 1]
+  if (snow) {
+    const ry = snow[1] * HAT_CAP * s
+    ellipse(g, bend[0], bend[1] - r - ry * 0.3, snow[0] * HAT_CAP * s, ry, 'H')
+  }
   // The cone's sides run from the brim's ends to touch the round turn of the
   // tip, each on its outside, and the cone ends there, round. It was a
   // triangle to a point past the turn: the point stood out of the round, a
@@ -444,6 +492,20 @@ function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat) {
   ellipse(g, bob[0], bob[1], 2 * s, 2 * s, 'U')
 }
 
+// Snow gathered on a head: a mound on its crown, drawn before the skull, which
+// then covers all of it but what stands over the head's top. across: where
+// its middle is from the head's, to the sprite's right; drop: how much lower
+// the crown is than a head's front on. Both in the head's pixels.
+function snowCap(g: Canvas, h: HeadSpec, across: number, drop = 0) {
+  const cap = CAPS[(h.cap ?? 0) - 1]
+  if (!cap || h.isFlipped) return
+  const [rx, ry, rise] = cap
+  const { cx, cy, s } = h
+  const tilt = h.tilt ?? 0
+  const [mx, my] = turnAbout([cx + across * s, cy - (rise - drop) * s], cx, cy, tilt)
+  tiltedEllipse(g, mx, my, rx * s, ry * s, tilt, 'H')
+}
+
 // The head side on, facing the sprite's right: the far ear peeking out ahead
 // of the near one, a round skull with a short muzzle, one eye, the nose at
 // the muzzle's tip.
@@ -462,6 +524,8 @@ function profileHead(g: Canvas, h: HeadSpec) {
     triangle(g, inner(a), inner(b), inner(c), 'E')
   }
   const [qx, qy] = at(8.4, 3.4)
+  // Hatted, the snow lies ahead of the hat, over the far ear.
+  snowCap(g, h, h.isHatted ? 3.4 : 0.6, 0.6)
   if (h.isSeamed) {
     tiltedEllipse(g, cx, cy, 10 * s + 0.9, 9 * s + 0.9, tilt, 'L', 'B')
     tiltedEllipse(g, qx, qy, 4.8 * s + 0.9, 3.7 * s + 0.9, tilt, 'L', 'B')
@@ -469,7 +533,7 @@ function profileHead(g: Canvas, h: HeadSpec) {
   tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
   tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
   if (h.isHatted) {
-    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) })
+    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) }, h.cap)
   }
   if (h.isTongueOut) {
     const [tx, ty] = at(11.2, 6.3)
@@ -528,9 +592,11 @@ function head(g: Canvas, h: HeadSpec) {
     const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
     triangle(g, inner(a), inner(b), inner(c), 'E')
   }
-  if (h.isSeamed) tiltedEllipse(g, cx, cy, 11.8 * s + 0.9, 9.6 * s + 0.9, tilt, 'L', 'B')
-  tiltedEllipse(g, cx, cy, 11.8 * s, 9.6 * s, tilt, 'B')
-  if (worn) hat(g, s, worn)
+  // Between the ears, where they are; hatted, beside the hat.
+  snowCap(g, h, h.turn * 1.2 + (worn ? 1.2 : 0))
+  if (h.isSeamed) tiltedEllipse(g, cx, cy, 11.8 * s + 0.9, CROWN * s + 0.9, tilt, 'L', 'B')
+  tiltedEllipse(g, cx, cy, 11.8 * s, CROWN * s, tilt, 'B')
+  if (worn) hat(g, s, worn, h.cap)
   if (h.isBack) return
   for (const side of [-1, 1]) {
     const isFar = h.turn !== 0 && side === Math.sign(h.turn)
@@ -618,6 +684,12 @@ export type View = {
   rain: boolean
   /** December: the cat wears a Santa hat. */
   hat: boolean
+  /** Snow gathered on its head: the stage, 0 for none. */
+  cap: number
+  /** Paw prints in the snow: middle in columns, the near feet's row or the far, how far filled in. */
+  prints: { x: number; row: 0 | 1; s: number }[]
+  /** Snow falling off its head: left edge in columns, bottom in rows, side in sprite pixels. */
+  clumps: { x: number; y: number; size: 1 | 2 }[]
 }
 
 export const INITIAL_VIEW: View = {
@@ -652,6 +724,9 @@ export const INITIAL_VIEW: View = {
   snow: false,
   rain: false,
   hat: false,
+  cap: 0,
+  prints: [],
+  clumps: [],
 }
 
 // ---------------------------------------------------------------------------
@@ -683,7 +758,7 @@ function sit({ g, v, ox }: PoseArgs): Point {
     eyes: v.eyes,
     ox,
     oy: v.oy,
-    isHatted: v.hat,
+    isHatted: v.hat, cap: v.cap,
     ...(isLicking ? { isProfile: true, isTongueOut: true, isSeamed: true, tilt: 0.25 } : {}),
   })
   switch (v.paw) {
@@ -722,7 +797,7 @@ function side({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 34, 22.5, 5.5, 5, 'B')
   const hx = 38.5
   const hy = 15.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: v.turn, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: v.turn, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -768,7 +843,7 @@ function run({ g, v, ox }: PoseArgs): Point {
   // Head low and pushed forward, bobbing against the body.
   const hx = Math.min(41, shoulder[0] + 7.5)
   const hy = headY + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.75, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.75, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -784,7 +859,7 @@ function yarn({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 32, 25, 5.5, 5, 'B')
   const hx = 37.5
   const hy = 20
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.45, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.45, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -805,7 +880,7 @@ function laptop({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   const hx = 27
   const hy = 16.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   box(g, 16.5, 37.5, 37.5, 39.6, 'G')
   box(g, 18, 28.5, 36, 37.5, 'G')
   box(g, 18.5, 27.6, 35.5, 28.6, v.legs === 1 ? 'W' : 'C')
@@ -827,7 +902,7 @@ function back({ g, v }: PoseArgs): Point {
   const tail: Point[] = [[27, 39], [31, 38.2], [34, 34.5], [34.5 + p, 29.5], [33 + p * 1.5, 26]]
   path(g, tail, 2.6, 'L', 'B')
   path(g, tail, 1.7, 'B')
-  head(g, { cx: 27, cy: 15.8, s: 1, turn: 0, eyes: 'open', ox: 0, oy: 0, isBack: true, isHatted: v.hat })
+  head(g, { cx: 27, cy: 15.8, s: 1, turn: 0, eyes: 'open', ox: 0, oy: 0, isBack: true, isHatted: v.hat, cap: v.cap })
   return [27, 15.8]
 }
 
@@ -918,7 +993,7 @@ function crouch({ g, v, ox }: PoseArgs): Point {
   limb(g, [34, 36.5], [45.5, 39.2], 1.8)
   const hx = 39
   const hy = 26 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.6, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.6, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -934,7 +1009,7 @@ function pin({ g, v, ox }: PoseArgs): Point {
   limb(g, [33.5, 37], [47, 39.2], 1.8)
   const hx = 36.5
   const hy = 24.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.5, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.5, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -952,7 +1027,7 @@ function stretch({ g, v, ox }: PoseArgs): Point {
   limb(g, [9.5, 21], [10.5, 39.2], 2)
   const hx = 34.5
   const hy = 28.2
-  head(g, { cx: hx, cy: hy, s: 0.85, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 0.85, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true, isHatted: v.hat, cap: v.cap })
   limb(g, [27, 36], [51.5, 38.5], 1.8)
   return [hx, hy]
 }
@@ -974,7 +1049,7 @@ function sleep({ g, v }: PoseArgs): Point {
     isSeamed: true,
     isSmiling: v.isSmiling,
     isTwitching: v.isTwitching,
-    isHatted: v.hat,
+    isHatted: v.hat, cap: v.cap,
   })
   return [hx, hy]
 }
@@ -982,7 +1057,7 @@ function sleep({ g, v }: PoseArgs): Point {
 function peek({ g, v, ox }: PoseArgs): Point {
   const hx = 27
   const hy = 32 + v.peekY
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   if (v.peekY <= 2) {
     for (const px of [18.5, 35.5]) {
       pad(g, px, 39.3, 3.2, 2.2)
@@ -1047,7 +1122,7 @@ function dangle(g: Canvas, v: View, isHeld: boolean): Point {
     path(g, arm, 2.1, 'B')
   }
   const [hx, hy] = place(0.5, 18.5)
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -1073,7 +1148,7 @@ function land({ g, v }: PoseArgs): Point {
   }
   const hx = 27
   const hy = 22
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true, isHatted: v.hat })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true, isHatted: v.hat, cap: v.cap })
   return [hx, hy]
 }
 
@@ -1559,7 +1634,7 @@ function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
   const g = canvas(FW * k, FH * k, k)
   const cy = FACE_CY + dy
   const eyes: Eyes = hold === 12 || hold === 13 ? 'blink' : 'open'
-  head(g, { cx: FACE_CX, cy, s: 2.3, turn: 0, eyes, ox: v.ox, oy: v.oy, isHatted: v.hat })
+  head(g, { cx: FACE_CX, cy, s: 2.3, turn: 0, eyes, ox: v.ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
   // Paws hooked over the prompt's top edge, toes parted by seams.
   for (const px of [6.5, FW - 6.5]) {
     const py = FH - 3.6 + pawDy
@@ -1794,11 +1869,12 @@ export function rectsOf(g: Grid): Rect[] {
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
-// The snow, the rain, the props and the cat's place change nothing of the frame.
+// The snow, the rain, the props, the prints and the cat's place change nothing
+// of the frame.
 let memoKey = ''
 let memo: Frame | null = null
 export function frameOf(v: View, isStill: boolean): Frame {
-  const key = JSON.stringify({ ...v, snow: false, rain: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
+  const key = JSON.stringify({ ...v, snow: false, rain: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [], prints: [], clumps: [] }) + String(isStill)
   if (memo && key === memoKey) return memo
   memoKey = key
   // Frames come round again (tail, blink, walk cycle): keep the recent ones.
