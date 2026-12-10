@@ -241,6 +241,12 @@ export const FLY_DODGE = 15
 export const FLY_PERCH = 45
 // A visit to a sleeping cat, per tick asleep: about one in five minutes.
 export const SLEEP_FLY_CHANCE = 1 / 3000
+// In the rain: it sits so many times as long; its ball, a stretch and a
+// look over the edge are so much as likely as anything else it does; and
+// wet enough to drip, it is so many times as likely to lick itself.
+export const RAIN_SIT = 1.5
+export const RAIN_LESS = 0.5
+export const RAIN_LICK = 2
 
 // Claude at work. The laptop stays out this long after the last tool that
 // changes things; a startle, then none for a while (failing tests aside);
@@ -986,7 +992,8 @@ export function createCat(env: CatEnv): Cat {
 
   const settle = () => {
     begin('sit', 0)
-    sim.idle = between(60, 150) * (env.props().busy ? 2 : 1)
+    // In the rain it sits the longer, under its leaf.
+    sim.idle = Math.round(between(60, 150) * (env.props().busy ? 2 : 1) * (isRainy() ? RAIN_SIT : 1))
   }
 
   const newYarn = (ballX: number, ballY: number, phase: Yarn['phase'], isThrown: boolean): Yarn => ({
@@ -1039,14 +1046,27 @@ export function createCat(env: CatEnv): Cat {
   }
 
   const next = () => {
-    // Every action the cat can take just now is equally likely.
-    const actions: (() => void)[] = [startYarn, () => begin('lick', 32), () => begin('bob', 24)]
-    if (room() > 6) actions.push(walkSomewhere)
+    // Every action the cat can take just now is equally likely, under a
+    // clear sky or in the snow. In the rain it is less for play and for
+    // showing itself: its ball, a stretch and a look over the edge are half
+    // as likely; wet, it licks itself twice as readily; and no bug is about
+    // to chase.
+    const isWet = isRainy()
+    const less = isWet ? RAIN_LESS : 1
+    const actions: [act: () => void, weight: number][] = [
+      [startYarn, less],
+      [() => begin('lick', 32), isWet && wetStage() > 0 ? RAIN_LICK : 1],
+      [() => begin('bob', 24), 1],
+    ]
+    if (room() > 6) actions.push([walkSomewhere, 1])
     if (!env.props().busy) {
-      actions.push(stretch, () => begin('peek', 46))
-      if (!fly) actions.push(startBug)
+      actions.push([stretch, less], [() => begin('peek', 46), less])
+      if (!fly && !isWet) actions.push([startBug, 1])
     }
-    actions[Math.floor(rand() * actions.length)]!()
+    // One of them, by its weight: with all as likely, the one it always was.
+    let at = rand() * actions.reduce((sum, [, weight]) => sum + weight, 0)
+    const chosen = actions.find(([, weight]) => (at -= weight) < 0) ?? actions[actions.length - 1]!
+    chosen[0]()
   }
 
   const wake = () => {
@@ -1951,7 +1971,8 @@ export function createCat(env: CatEnv): Cat {
         wasNear = isNear
         if (petHold > 0 && sim.clock % SLEEP_HEART_EVERY === 0) addHeart()
         // Now and then a butterfly comes to rest on its head.
-        if (!fly && !env.props().busy && rand() < SLEEP_FLY_CHANCE) startPerch()
+        // No butterfly comes in the rain.
+        if (!fly && !env.props().busy && !isRainy() && rand() < SLEEP_FLY_CHANCE) startPerch()
       },
       view: v => ({
         ...v,

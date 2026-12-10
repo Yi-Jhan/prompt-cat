@@ -31,6 +31,9 @@ import {
   PRINT_EDGE,
   PRINT_FILL,
   PRINT_THIN,
+  RAIN_LESS,
+  RAIN_LICK,
+  RAIN_SIT,
   RAIN_SLEEP_TICKS,
   SHED_FLING,
   SHED_TICKS,
@@ -538,7 +541,8 @@ test('snowed under, it shakes the heap off its head: on for the first shakes, th
   expect(ticks.slice(at + SHED_TICKS).some(t => t.v.cap === 1)).toBe(true)
 })
 
-for (const sky of ['snow', 'rain'] as const) {
+// (In the rain it does not do what a cat under a clear sky does: the test after this one.)
+for (const sky of ['snow'] as const) {
   test(`in the ${sky} the shake takes none of its time: it does next what a cat under a clear sky does, when that one does`, () => {
     const c = aCat()
     c.setProps({ [sky]: true, busy: true })
@@ -558,6 +562,98 @@ for (const sky of ['snow', 'rain'] as const) {
     expect(c.view().x).toBe(dry.view().x)
   })
 }
+
+test('in the rain the shake takes none of its time either: sat and shaking together, it is at it no longer than it may sit', () => {
+  const c = aCat()
+  c.setProps({ rain: true, busy: true })
+  // The longest it sits, with Claude at work, in the rain.
+  const longest = Math.round(150 * 2 * RAIN_SIT)
+  let shakes = 0
+  let wasShed = false
+  let run = 0
+  let most = 0
+  for (let i = 0; i < 12_000; i++) {
+    c.cat.tick()
+    const pose = c.cat.pose()
+    if (pose === 'shed' && !wasShed) shakes++
+    wasShed = pose === 'shed'
+    run = pose === 'sit' || pose === 'shed' ? run + 1 : 0
+    most = Math.max(most, run)
+  }
+  expect(shakes).toBeGreaterThan(0)
+  expect(most).toBeLessThanOrEqual(longest + 1)
+  expect(most).toBeGreaterThan(longest - SHED_TICKS)
+})
+
+test('in the rain it is less for play and for showing itself, and more for sitting and licking itself: no bug to chase, its ball, a stretch and a look over the edge the rarer, a lick the oftener, its sits the longer; in the snow it is as under a clear sky', () => {
+  // What it goes on to from sitting, and how long it sits, over many cats; not so long that any sleeps.
+  const tally = (props: Partial<CatProps>) => {
+    const starts = new Map<string, number>()
+    let sits = 0
+    let sat = 0
+    for (let seed = 1; seed <= 40; seed++) {
+      const c = aCat(seed)
+      c.setProps(props)
+      let was = c.cat.pose()
+      for (let i = 0; i < 1_150; i++) {
+        c.cat.tick()
+        const pose = c.cat.pose()
+        if (pose === 'sit' || pose === 'shed') sat++
+        if (pose === was) continue
+        // (Shaking is part of sitting.)
+        if (pose === 'sit' && was !== 'shed') sits++
+        if (was === 'sit' && pose !== 'shed') starts.set(pose, (starts.get(pose) ?? 0) + 1)
+        was = pose
+      }
+    }
+    const all = [...starts.values()].reduce((a, b) => a + b, 0)
+    const share = (...poses: string[]) => poses.reduce((sum, pose) => sum + (starts.get(pose) ?? 0), 0) / all
+    return { starts, share, sitFor: sat / sits }
+  }
+  const clear = tally({})
+  const rain = tally({ rain: true })
+  // Under a clear sky each is as likely as another: seven of them.
+  for (const pose of ['yarn', 'lick', 'bob', 'walk', 'stretch', 'peek', 'bug']) {
+    expect(clear.share(pose)).toBeGreaterThan(0.1)
+    expect(clear.share(pose)).toBeLessThan(0.2)
+  }
+  expect(rain.share('bug')).toBe(0)
+  expect(rain.share('yarn', 'stretch', 'peek')).toBeLessThan(clear.share('yarn', 'stretch', 'peek') * 0.7)
+  expect(rain.share('yarn', 'stretch', 'peek')).toBeGreaterThan(0.1)
+  expect(rain.share('lick')).toBeGreaterThan(clear.share('lick') * 1.5)
+  expect(rain.share('lick')).toBeGreaterThan(rain.share('walk'))
+  expect(rain.sitFor).toBeGreaterThan(clear.sitFor * 1.25)
+  expect(RAIN_LESS).toBeLessThan(1)
+  expect(RAIN_LICK).toBeGreaterThan(1)
+  expect(RAIN_SIT).toBeGreaterThan(1)
+  // With Claude at work too: its ball the rarer, its sits the longer.
+  const atWork = tally({ busy: true })
+  const atWorkInRain = tally({ busy: true, rain: true })
+  expect(atWorkInRain.share('yarn')).toBeLessThan(atWork.share('yarn') * 0.7)
+  expect(atWorkInRain.sitFor).toBeGreaterThan(atWork.sitFor * 1.25)
+  // In the snow, what a cat under a clear sky does, to the count.
+  const snow = tally({ snow: true })
+  expect([...snow.starts]).toEqual([...clear.starts])
+  expect(snow.sitFor).toBe(clear.sitFor)
+})
+
+test('no butterfly comes to rest on a cat asleep in the rain; under a clear sky one does', () => {
+  const perched = (props: Partial<CatProps>) => {
+    let ticks = 0
+    for (let seed = 1; seed <= 4; seed++) {
+      const c = aCat(seed)
+      c.setProps(props)
+      expect(until(c, 'sleep')).toBe(true)
+      for (let i = 0; i < 6_000; i++) {
+        c.cat.tick()
+        if (c.view().fly) ticks++
+      }
+    }
+    return ticks
+  }
+  expect(perched({})).toBeGreaterThan(0)
+  expect(perched({ rain: true })).toBe(0)
+})
 
 test('asleep it sleeps on under the heap, and at the laptop it types on: it shakes once it is done typing', () => {
   const asleep = aCat()
@@ -694,11 +790,6 @@ test('on its feet in the rain, side on, its ears are laid back: at a stand, a wa
     expect(seen.some(isAfoot)).toBe(!isReduced)
     expect(seen.every(v => v.earsBack === 0)).toBe(true)
   }
-  // Where it is and what it does are a dry cat's: only its ears differ.
-  const dry = watch({ busy: true })
-  // (Where it is but for the sway as it shakes itself dry: so, where it walks.)
-  const afoot = (seen: View[]) => seen.map(v => (v.kind === 'sit' ? 'sit' : `${v.kind} ${v.x} ${v.legs}`))
-  expect(afoot(rainy)).toEqual(afoot(dry))
 })
 
 test('wet through to the second stage it sneezes, first soon and then every so often: a breath in, head back; then head down, eyes shut, and drops out from under its nose the way it faces; in none of its time', () => {
@@ -999,16 +1090,13 @@ test('under its leaf it watches one drop in three, the first of them the first: 
   expect(pointed.held.every(t => t.v.ox === -w.facing)).toBe(true)
 })
 
-test('in the rain it is sleepier: quiet two minutes it sleeps, where under a clear sky or in the snow it takes three; until then it does what that cat does', () => {
-  const asleepAt = (props: Partial<CatProps>, alongside?: ReturnType<typeof aCat>) => {
+test('in the rain it is sleepier: quiet two minutes it sleeps, where under a clear sky or in the snow it takes three', () => {
+  const asleepAt = (props: Partial<CatProps>) => {
     const c = aCat()
     c.setProps(props)
     for (let i = 1; i <= 4_000; i++) {
       c.cat.tick()
-      alongside?.cat.tick()
       if (c.cat.pose() === 'sleep') return i
-      // Shaking itself dry is taken out of the time it would have sat.
-      if (alongside) expect(c.cat.pose() === 'shed' ? 'sit' : c.cat.pose()).toBe(alongside.cat.pose())
     }
     return -1
   }
@@ -1016,8 +1104,7 @@ test('in the rain it is sleepier: quiet two minutes it sleeps, where under a cle
   expect(clear).toBeGreaterThanOrEqual(SLEEP_TICKS)
   expect(clear).toBeLessThan(SLEEP_TICKS + 300)
   expect(asleepAt({ snow: true })).toBe(clear)
-  // Pose for pose the cat under a clear sky, until it sleeps and that one does not.
-  const rainy = asleepAt({ rain: true }, aCat())
+  const rainy = asleepAt({ rain: true })
   expect(rainy).toBeGreaterThanOrEqual(RAIN_SLEEP_TICKS)
   expect(rainy).toBeLessThan(RAIN_SLEEP_TICKS + 300)
   expect(rainy).toBeLessThan(clear)
