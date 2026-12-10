@@ -95,6 +95,43 @@ for (const [name, now, isSnowy] of [
   })
 }
 
+// How many of `steps` ticks moved the flakes.
+const moves = async (ui: { advance: (ms: number) => Promise<void>; findAll: (q: { type: 'Box'; in: string }) => Promise<unknown> }, steps: number) => {
+  let last = places(flakesOf(await ui.findAll({ type: 'Box', in: 'cat' })))
+  let moved = 0
+  for (let i = 0; i < steps; i++) {
+    await ui.advance(100)
+    const now = places(flakesOf(await ui.findAll({ type: 'Box', in: 'cat' })))
+    if (now !== last) moved++
+    last = now
+  }
+  return moved
+}
+
+// The cat falls asleep after three minutes with nobody about.
+test('asleep with nobody near, the snow falls in steps; a pointer near brings it back to every tick', { timeoutMs: 60_000 }, async ($, on) => {
+  mock.clock(on, { now: DECEMBER })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(BESIDE)
+  await ui.resize({ columns: COLUMNS, rows: ROWS })
+
+  // Awake, the snow moves every tick.
+  await ui.advance(300)
+  expect(await moves(ui, 20)).toBeGreaterThanOrEqual(18)
+
+  await ui.advance(240_000)
+  // Asleep: once in four ticks.
+  const asleep = await moves(ui, 20)
+  expect(asleep).toBeGreaterThanOrEqual(4)
+  expect(asleep).toBeLessThanOrEqual(6)
+
+  // The pointer over the region, away from the cat's end of it.
+  await ui.pointer({ type: 'move', x: COLUMNS - 2, y: 1, fine: { x: COLUMNS - 1.5, y: 1.5 } })
+  expect(await moves(ui, 20)).toBeGreaterThanOrEqual(18)
+  await ui.unmount()
+})
+
 // The field's white crest: where it lies says what shape the field is.
 const CREST = '#ffffff'
 const crestOf = (all: unknown) =>

@@ -1,4 +1,6 @@
-import type { ClientModule, ClientSurface } from 'claude-code'
+import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
+
+import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 
 // ---------------------------------------------------------------------------
 // Geometry. One sprite pixel, in monospaced cells.
@@ -12,7 +14,6 @@ const PH = 0.064
 const PW = PH / CELL_ASPECT
 const CW = 54
 const CH = 40
-const REGION_ROWS = 3
 const TICK_MS = 100
 
 // The easter-egg face uses coarser pixels so its many rows stay cheap.
@@ -1071,11 +1072,12 @@ function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint }
 const ALPHA = ['00', '40', '80', 'bf', 'ff']
 
 type PaintRect = { x: number; y: number; w: number; h: number; c: string }
-let paintedFrom: Paint | null = null
-let paintedRects: PaintRect[] = []
+// A frame's rectangles, kept as long as the frame is: frames come round
+// again from the frame cache, and each is merged into boxes only once.
+const paintedRects = new WeakMap<Paint, PaintRect[]>()
 function paintRects(p: Paint): PaintRect[] {
-  if (p === paintedFrom) return paintedRects
-  paintedFrom = p
+  const kept = paintedRects.get(p)
+  if (kept) return kept
   const open = new Map<string, PaintRect>()
   const out: PaintRect[] = []
   p.forEach((row, y) => {
@@ -1099,7 +1101,7 @@ function paintRects(p: Paint): PaintRect[] {
       x = end + 1
     }
   })
-  paintedRects = out
+  paintedRects.set(p, out)
   return out
 }
 
@@ -1359,15 +1361,28 @@ function snowFlakes(t: number, columns: number, rows: number, seed: number): Fla
   return out
 }
 
-// The cat's rectangles, kept while its frame stays: snow redraws every tick.
-let drawnGrid: Grid | null = null
-let drawnRects: Rect[] = []
+// A grid's rectangles, kept as long as the grid is: the big face's frames,
+// and the fixed pictures of hearts, stars, the dot, the butterfly and dust,
+// which are the same grids every time.
+const gridRects = new WeakMap<Grid, Rect[]>()
 function rectsOf(g: Grid): Rect[] {
-  if (g !== drawnGrid) {
-    drawnGrid = g
-    drawnRects = rects(g)
+  let kept = gridRects.get(g)
+  if (!kept) {
+    kept = rects(g)
+    gridRects.set(g, kept)
   }
-  return drawnRects
+  return kept
+}
+
+// The ball's rectangles at its last spin: it is drawn afresh only as it turns.
+let ballSpin = Number.NaN
+let ballRects: Rect[] = []
+function ballRectsAt(spin: number): Rect[] {
+  if (spin !== ballSpin) {
+    ballSpin = spin
+    ballRects = rects(ballFrame(spin))
+  }
+  return ballRects
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
@@ -1442,7 +1457,6 @@ function rects(g: Grid): Rect[] {
 type CatProps = {
   busy: boolean
   done: number
-  face: boolean
   /** Main-loop tools that change things, running now. */
   typing: number
   /** Counts of main-loop tool errors, and of test runs passed and failed. */
@@ -1459,7 +1473,6 @@ type CatProps = {
 let latest: CatProps = {
   busy: false,
   done: 0,
-  face: false,
   typing: 0,
   oops: 0,
   pass: 0,
@@ -1710,8 +1723,10 @@ const GRUMPY_TICKS = 100
 const HEART_EVERY = 7
 const SLEEP_HEART_EVERY = 14
 const TWITCH_TICKS = 3
-// While hearts rise the region is asked to stay tall, again this often.
-const TALL_EVERY = 30
+// Asleep with nobody near, the snow is redrawn once in this many ticks.
+const SNOW_IDLE_EVERY = 4
+// While the cat needs a taller region it asks again this often (ticks).
+const RENEW_TICKS = RENEW_MS / TICK_MS
 const TAIL_SEQ = [0, 1, 1, 0, -1, -1]
 const BOB = [0, 1, 1, 0, 0, -1, -1, 0]
 
@@ -1772,8 +1787,9 @@ function start(surface: ClientSurface<View>) {
   let wasNear = false
   /** Hearts: centre column, bottom in rows, ticks lived, wobble phase. */
   let hearts: { x: number; y: number; age: number; phase: number }[] = []
-  let isTall = false
-  let tallPing = 0
+  // The rows last asked of the region, and the tick they were asked at.
+  let askedRows = REGION_ROWS
+  let askedAt = 0
 
   // A press on empty space, until it is let go (a ball) or dragged (a dot).
   let press: { x: number; y: number } | null = null
@@ -1792,10 +1808,8 @@ function start(surface: ClientSurface<View>) {
   // Falling once let go: rows above the edge, and speed.
   let fallLift = 0
   let fallVy = 0
-  let isCarryTall = false
   // Ticks the region stays ready to carry: the pointer was over the cat.
   let readyT = 0
-  let carryPing = 0
 
   const rand = () => {
     sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
@@ -1910,6 +1924,11 @@ function start(surface: ClientSurface<View>) {
           ...v,
           kind: 'sleep',
           eyes: 'closed',
+          // Curled up, neither the tail nor where the eyes point is drawn:
+          // left to change, each would redraw the same picture.
+          tail: 0,
+          ox: 0,
+          oy: 0,
           breath: surface.isMotionReduced ? 0 : Math.floor(sim.clock / 15) % 2,
           isSmiling: petHold > 0,
           isTwitching: twitchT > 0,
@@ -2020,6 +2039,14 @@ function start(surface: ClientSurface<View>) {
     return { x: round(f.x - (FLY_W * PW) / 2), y: round(y - (FLY_H * PH) / 2), isOpen }
   }
 
+  // The tick the snow is drawn at. Asleep with nobody near, the snow is the
+  // one thing moving, and every tick of it redraws the whole region: then it
+  // is shown only every few ticks, the flakes where they would be anyway.
+  const snowTick = () => {
+    const isIdle = sim.pose === 'sleep' && pointerX === null
+    return isIdle ? now - (now % SNOW_IDLE_EVERY) : now
+  }
+
   const view = (): View => {
     const busy = latest.busy
     const y = yarnState
@@ -2058,11 +2085,11 @@ function start(surface: ClientSurface<View>) {
       })),
       face: faceT,
       // Asked for less motion, the field lies there and nothing falls.
-      snow: latest.snow ? (surface.isMotionReduced ? -1 : now) : null,
+      snow: latest.snow ? (surface.isMotionReduced ? -1 : snowTick()) : null,
     }
     let v = poseView(base)
     // Fed up: the tail lashes side to side.
-    if (sim.pose === 'flick' || flickT > 0) v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
+    if ((sim.pose === 'flick' || flickT > 0) && v.kind !== 'sleep') v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
     // A click on the cat: a short, pleased squint over whatever it is doing.
     return happyT > 0 && v.eyes !== 'closed' ? { ...v, eyes: 'happy' } : v
   }
@@ -2278,7 +2305,7 @@ function start(surface: ClientSurface<View>) {
     fly = null
     hunt = null
     faceT = 0
-    surface.post({ face: true })
+    askRoom()
   }
 
   // A heart rises from the top of the head, wherever the head is.
@@ -2301,35 +2328,31 @@ function start(surface: ClientSurface<View>) {
     hearts = hearts.filter(h => h.age < HEART_LIFE)
   }
 
-  // The region grows while hearts rise or petting may make more, and says so
-  // again now and then: it shrinks back on its own if the word stops.
-  const keepTall = () => {
+  // The rows the cat needs now, for everything it is up to at once.
+  const neededRows = () => {
     const isLeapingAt = (l: Laser | null) => l !== null && (l.phase === 'crouch' || l.phase === 'leap')
     const isLeaping = isLeapingAt(laser) || isLeapingAt(hunt)
     const isHopping = sim.pose === 'startle' || sim.pose === 'spin'
-    const isWanted = hearts.length > 0 || petHold > 0 || isLeaping || isHopping || stars.length > 0
-    if (isWanted) {
-      if (!isTall || ++tallPing >= TALL_EVERY) {
-        isTall = true
-        tallPing = 0
-        surface.post({ tall: true })
-      }
-    } else if (isTall) {
-      isTall = false
-      surface.post({ tall: false })
-    }
-    // Carried or falling, it needs the room above the prompt.
-    const isHeld = carry !== null || sim.pose === 'drop' || grab !== null || readyT > 0
-    if (isHeld) {
-      if (!isCarryTall || ++carryPing >= TALL_EVERY) {
-        isCarryTall = true
-        carryPing = 0
-        surface.post({ carry: true })
-      }
-    } else if (isCarryTall) {
-      isCarryTall = false
-      surface.post({ carry: false })
-    }
+    return rowsFor({
+      face: faceT >= 0,
+      // Carried or falling, it needs the room above the prompt; so it does
+      // while a press or the pointer over it may pick it up.
+      carry: carry !== null || sim.pose === 'drop' || grab !== null || readyT > 0,
+      // Hearts rise or petting may make more; a leap, a hop, stars.
+      tall: hearts.length > 0 || petHold > 0 || isLeaping || isHopping || stars.length > 0,
+    })
+  }
+
+  // Asks the region for the rows the cat needs: once as the need changes,
+  // and again now and then while it is more than the region's own. The
+  // region goes back down on its own if the word stops.
+  const askRoom = () => {
+    const rows = neededRows()
+    const isDue = rows > REGION_ROWS && now - askedAt >= RENEW_TICKS
+    if (rows === askedRows && !isDue) return
+    askedRows = rows
+    askedAt = now
+    surface.post(ask(rows))
   }
 
   // Held by the scruff: the scruff at the hand, the feet no lower than the
@@ -2365,7 +2388,7 @@ function start(surface: ClientSurface<View>) {
     begin('carry', 0)
     carry = { x: px, h: 0, lastX: px, a: 0, va: 0, ta: 0, tva: 0 }
     moveCarried(px, py)
-    keepTall()
+    askRoom()
   }
 
   // Put down where it is: a little stay before it wanders off again.
@@ -2919,11 +2942,9 @@ function start(surface: ClientSurface<View>) {
     if (readyT > 0) readyT--
     if (clickWait > 0 && --clickWait === 0) clicks = 0
     if (faceT >= 0) {
-      if (++faceT >= FACE_TICKS) {
-        faceT = -1
-        surface.post({ face: false })
-      }
+      if (++faceT >= FACE_TICKS) faceT = -1
       syncWork()
+      askRoom()
       return push()
     }
     if (surface.isMotionReduced) {
@@ -2938,7 +2959,7 @@ function start(surface: ClientSurface<View>) {
       fly = null
       hunt = null
       syncWork()
-      keepTall()
+      askRoom()
       return push()
     }
     sim.clock++
@@ -2980,7 +3001,7 @@ function start(surface: ClientSurface<View>) {
       if (petHold > 0 && sim.clock % SLEEP_HEART_EVERY === 0) addHeart()
       // Now and then a butterfly comes to rest on its head.
       if (!fly && !busy && rand() < SLEEP_FLY_CHANCE) startPerch()
-      keepTall()
+      askRoom()
       return push()
     }
     wasNear = false
@@ -3052,7 +3073,7 @@ function start(surface: ClientSurface<View>) {
       default:
         if (sim.t >= sim.dur) settle()
     }
-    keepTall()
+    askRoom()
     push()
   }
 
@@ -3111,7 +3132,7 @@ function start(surface: ClientSurface<View>) {
       readyT = 0
       endLaser()
       dropCarry()
-      keepTall()
+      askRoom()
       return
     }
     const px = e.fine?.x ?? e.x + 0.5
@@ -3120,7 +3141,7 @@ function start(surface: ClientSurface<View>) {
     // Over the cat, the region gets ready to carry it.
     if (!carry && faceT < 0 && (e.type === 'move' || e.type === 'enter') && isOnCat(px, py)) {
       readyT = READY_TICKS
-      if (!isCarryTall) keepTall()
+      askRoom()
     }
     if (e.type === 'down') onDown(px, py)
     if (e.type === 'move' && carry) {
@@ -3170,11 +3191,14 @@ function start(surface: ClientSurface<View>) {
 // Drawing.
 // ---------------------------------------------------------------------------
 
+// The snow field's boxes, and the rectangles they were drawn from.
+let fieldDrawnFrom: Rect[] | null = null
+let fieldDrawn: RenderElement[] | null = null
+
 const cat: ClientModule<CatProps, View> = (props, surface) => {
   latest = {
     busy: props.busy === true,
     done: typeof props.done === 'number' ? props.done : 0,
-    face: props.face === true,
     typing: typeof props.typing === 'number' ? props.typing : 0,
     oops: typeof props.oops === 'number' ? props.oops : 0,
     pass: typeof props.pass === 'number' ? props.pass : 0,
@@ -3209,11 +3233,13 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const isSnowy = snow !== null && surface.columns > 0
   // The field's pixels, stretched a hair so they end at the region's edge.
   const fieldW = Math.floor((surface.columns / PW) * SNOW_FINE)
-  const field = isSnowy
-    ? snowField(fieldW, latest.terrain, surface.columns).map(r =>
-        cell(r, 0, 0, SNOW_MAX * SNOW_FINE, surface.columns / fieldW, PH / SNOW_FINE),
-      )
-    : null
+  const fieldRows = isSnowy ? snowField(fieldW, latest.terrain, surface.columns) : null
+  // Its boxes too, as they only change with the field.
+  if (fieldRows !== fieldDrawnFrom) {
+    fieldDrawnFrom = fieldRows
+    fieldDrawn = fieldRows?.map(r => cell(r, 0, 0, SNOW_MAX * SNOW_FINE, surface.columns / fieldW, PH / SNOW_FINE)) ?? null
+  }
+  const field = fieldDrawn
   // Not out to the field's ends, where it is thinner than this.
   const sunkIn = SNOW_EDGE + SNOW_TAPER * 0.1
   const sunk = isSnowy ? (
@@ -3265,7 +3291,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
       {field}
       {far}
-      {(v.dust ?? []).flatMap(d => rects(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
+      {(v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
       {paint
         ? paintRects(paint).map(r => (
             <Box
@@ -3279,11 +3305,11 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
           ))
         : rectsOf(g).map(r => cell(r, v.x + dx * PW, v.lift ?? 0, g.length, PW / RES, PH / RES))}
       {sunk}
-      {ball && rects(ballFrame(ball.spin)).map(r => cell(r, ball.x, ball.y, BALL, PW, PH))}
-      {(v.hearts ?? []).flatMap(h => rects(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH)))}
-      {dot && rects(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH))}
-      {fly && rects(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH))}
-      {(v.stars ?? []).flatMap(st => rects(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH)))}
+      {ball && ballRectsAt(ball.spin).map(r => cell(r, ball.x, ball.y, BALL, PW, PH))}
+      {(v.hearts ?? []).flatMap(h => rectsOf(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH)))}
+      {dot && rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH))}
+      {fly && rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH))}
+      {(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH)))}
       {near}
     </Box>
   )

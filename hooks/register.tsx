@@ -1,30 +1,14 @@
 import { atom, read, update } from 'claude-code'
-import type { Register } from 'claude-code'
+import type { Register, Timer } from 'claude-code'
 
-import type { CatMessage } from '../types'
+import { LEASE_MS, REGION_ROWS, rowsOf } from './region'
 
-const REGION_ROWS = 3
-// Taller regions only while something needs the room: a tall region sits over
-// the bottom of the conversation and takes its clicks.
-// The easter-egg face.
-const FACE_ROWS = 7
-// Hearts rising over the head while the cat is petted.
-const TALL_ROWS = 4
-// Carried by the scruff, and falling once let go.
-const CARRY_ROWS = 7
-const FACE_LIMIT_MS = 11_000
-// The cat repeats { tall: true } while it needs the room; past this with no
-// word, the region goes back down on its own.
-const TALL_LIMIT_MS = 6_000
-// Likewise { carry: true }.
-const CARRY_LIMIT_MS = 6_000
 const LONG_TURN_MS = 10_000
 
 const busy = atom({ plugin: 'prompt-cat', key: 'busy' } as const, false)
 const done = atom({ plugin: 'prompt-cat', key: 'done' } as const, 0)
-const face = atom({ plugin: 'prompt-cat', key: 'face' } as const, false)
-const tall = atom({ plugin: 'prompt-cat', key: 'tall' } as const, false)
-const carry = atom({ plugin: 'prompt-cat', key: 'carry' } as const, false)
+// How tall the cat's region is: what the cat last asked for (region.ts).
+const rows = atom({ plugin: 'prompt-cat', key: 'rows' } as const, REGION_ROWS)
 const typing = atom({ plugin: 'prompt-cat', key: 'typing' } as const, 0)
 const oops = atom({ plugin: 'prompt-cat', key: 'oops' } as const, 0)
 const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
@@ -56,23 +40,25 @@ const TYPING_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash'])
 const TEST_COMMAND =
   /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|ng\s+test\b|vitest\b|jest\b|pytest\b|go\s+test\b|cargo\s+test\b|dotnet\s+test\b|mvn\b[^\n|;&]*\btest\b|gradlew?\b[^\n|;&]*\btest\b|claude\s+plugin\s+test\b)/
 
-const isCatMessage = (data: unknown): data is CatMessage => {
-  if (typeof data !== 'object' || data === null) return false
-  const d = data as { face?: unknown; tall?: unknown; carry?: unknown }
-  return typeof d.face === 'boolean' || typeof d.tall === 'boolean' || typeof d.carry === 'boolean'
-}
-
 export const register: Register = on => {
-  // Each { tall: true } replaces the last one's deadline.
-  let tallGen = 0
-  let carryGen = 0
+  // The lease on a taller region. held: the rows last written, so an ask for
+  // the same again only renews. lapse: the timer that ends the lease.
+  let held = REGION_ROWS
+  let lapse: Timer | undefined
+  // Writes of the rows land one after another, in the order they were made.
+  let written: Promise<unknown> = Promise.resolve()
+  const inOrder = (write: () => Promise<unknown>) => {
+    written = written.catch(() => undefined).then(write)
+    return written
+  }
 
   // A reload lands as a turn ends: start from a quiet, short region.
   on('session.start', async ($, e, next) => {
     await update($, busy, () => false)
-    await update($, face, () => false)
-    await update($, tall, () => false)
-    await update($, carry, () => false)
+    lapse?.cancel()
+    lapse = undefined
+    held = REGION_ROWS
+    await inOrder(() => update($, rows, () => REGION_ROWS))
     await update($, typing, () => 0)
     const now = await $.clock.now()
     const isWinter = SNOW_MONTHS.has(monthOf(now))
@@ -118,33 +104,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // The cat asks for rows: the region is held there until LEASE_MS past its
+  // last ask, each ask replacing the last one's deadline.
   on('ui.message', async ($, e, next) => {
-    if (e.element !== 'cat' || !isCatMessage(e.data)) return next(e)
-    if ('face' in e.data) {
-      const isUp = e.data.face
-      await update($, face, () => isUp)
-      // Never leave the region tall if the cat goes away before saying so.
-      if (isUp) $.clock.after(FACE_LIMIT_MS, () => void update($, face, () => false))
-      return {}
-    }
-    if ('carry' in e.data) {
-      const isCarried = e.data.carry
-      const gen = ++carryGen
-      await update($, carry, () => isCarried)
-      if (isCarried) {
-        $.clock.after(CARRY_LIMIT_MS, () => {
-          if (gen === carryGen) void update($, carry, () => false)
-        })
-      }
-      return {}
-    }
-    const isTall = e.data.tall
-    const gen = ++tallGen
-    await update($, tall, () => isTall)
-    if (isTall) {
-      $.clock.after(TALL_LIMIT_MS, () => {
-        if (gen === tallGen) void update($, tall, () => false)
-      })
+    if (e.element !== 'cat') return next(e)
+    const asked = rowsOf(e.data)
+    if (asked === undefined) return next(e)
+    lapse?.cancel()
+    lapse =
+      asked > REGION_ROWS
+        ? $.clock.after(LEASE_MS, () => {
+            lapse = undefined
+            held = REGION_ROWS
+            void inOrder(() => update($, rows, () => REGION_ROWS))
+          })
+        : undefined
+    if (asked !== held) {
+      held = asked
+      await inOrder(() => update($, rows, () => asked))
     }
     return {}
   })
@@ -156,13 +133,10 @@ export const register: Register = on => {
     const { floatColumns, maxColumns } = e.props
     const promptColumns = floatColumns - 2 * maxColumns
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
-    const isFaceUp = await read($, face)
-    const isTall = await read($, tall)
-    const isCarried = await read($, carry)
+    const height = await read($, rows)
     const props = {
       busy: await read($, busy),
       done: await read($, done),
-      face: isFaceUp,
       typing: await read($, typing),
       oops: await read($, oops),
       pass: await read($, pass),
@@ -170,7 +144,6 @@ export const register: Register = on => {
       snow: await read($, snow),
       terrain: await read($, terrain),
     }
-    const height = isFaceUp ? FACE_ROWS : isCarried ? CARRY_ROWS : isTall ? TALL_ROWS : REGION_ROWS
 
     return (
       <Box width={0}>
