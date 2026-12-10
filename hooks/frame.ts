@@ -881,14 +881,26 @@ function planted(g: Canvas) {
   }
 }
 
+// Half the thickness of a sitting cat's tail, and of one bristled.
+const SIT_TAIL = 1.9
+const SIT_TAIL_PUFFED = 2.9
+
+// A sitting cat's tail, an S beside it: out along the ground from behind its
+// haunch and up, in toward its body, and its tip curled out again; all of a
+// thickness, its end round. Wagging (p), the upper bend and the tip go over,
+// the tip the further.
+function sitTail(p: number): Point[] {
+  const bend: Point = [44, 31]
+  return [...bowed([34, 37.5], [40, 39], [45.5, 36.5], bend), ...bowed(bend, [42.8, 26.5], [41.5 + p * 0.8, 23.5], [45 + p * 1.5, 21])]
+}
+
 function sit({ g, v, ox }: PoseArgs): Point {
-  const p = v.tail
   // Licking, the head turns side on toward the sprite's right, so the tail
   // curls round the other side, out of the way of the paw and tongue.
   const isLicking = v.paw === 'lick'
-  const tail: Point[] = [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]]
+  const tail = sitTail(v.tail)
   // Startled, the tail bristles to a bottle brush.
-  path(g, isLicking ? tail.map(([x, y]): Point => [54 - x, y]) : tail, v.isPuffed ? 2.8 : 1.7, 'B')
+  path(g, isLicking ? tail.map(([x, y]): Point => [54 - x, y]) : tail, v.isPuffed ? SIT_TAIL_PUFFED : SIT_TAIL, 'B')
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   seam(g, [[24.5, 33], [24.5, 39.6]])
   seam(g, [[29.5, 33], [29.5, 39.6]])
@@ -1022,8 +1034,7 @@ function box(g: Canvas, x0: number, y0: number, x1: number, y1: number, c: Code)
 // back toward us with the screen's glow along its top, paws on the keys
 // taking turns (pawT); the glow flickers (legs).
 function laptop({ g, v, ox }: PoseArgs): Point {
-  const p = v.tail
-  path(g, [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]], 1.7, 'B')
+  path(g, sitTail(v.tail), SIT_TAIL, 'B')
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   const hx = 27
   const hy = 16.5 + v.headDy
