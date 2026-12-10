@@ -377,8 +377,8 @@ export const DRIP_UNDER = 4
 // is a breath in, head back; the sneeze, head down and eyes shut, and so
 // many drops out from under its nose; and back up.
 export const SNEEZE_AFTER = 30
-// On its feet in the rain, side on, its ears are laid back so far, of the
-// way to flat: a little less than a startled cat's.
+// Out in the rain with no leaf over it, its ears are laid back so far, of
+// the way to flat: a little less than a startled cat's.
 export const EARS_BACK = 0.85
 export const SNEEZE_EVERY = 300
 export const SNEEZE_IN = 3
@@ -399,6 +399,9 @@ export const LEAF_BEAD = [6, 3] as const
 // Under its leaf it watches one drop in so many, the first of them the
 // first: its eyes on the bead as it gathers, and after it as it falls.
 export const LEAF_WATCH = 3
+// Under its leaf its head is ducked so far (sprite pixels): far enough that
+// its ears are all but whole under the leaf's edge, not cut off half way up.
+export const LEAF_DUCK = 4
 // And one drop in so many, the fourth the first, it bats: a paw up to the
 // bead as it gathers, at it, and the drop falls so much sooner for it. The
 // paw is this long on its way up, and as long on its way down; at the bead
@@ -961,13 +964,16 @@ export function createCat(env: CatEnv): Cat {
     if ((sim.pose === 'flick' || flickT > 0) && v.kind !== 'sleep') v = { ...v, tail: sim.clock % 2 === 0 ? 2 : -2 }
     // What has gathered on its head, where the head as drawn now keeps it.
     if (capT >= CAP_AT[0] && bearsSnow(v)) v = { ...v, cap: capStage() }
-    // Out in the rain on its feet, at a stand, a walk or a run, its ears are
-    // laid back. Not off the ground, or pleased: hopping round, held up.
-    if (isRainy() && (v.kind === 'side' || v.kind === 'run') && v.lift === 0 && v.eyes !== 'happy') v = { ...v, earsBack: EARS_BACK }
     // A click on the cat: a short, pleased squint over whatever it is doing.
     if (happyT > 0 && v.eyes !== 'closed') v = { ...v, eyes: 'happy' }
     // A sneeze, over that too.
-    return achooT >= 0 && canSneeze(v) ? sneezeView(v) : v
+    if (achooT >= 0 && canSneeze(v)) v = sneezeView(v)
+    // Out in the rain with no leaf over it, its ears are laid back, whatever
+    // it is doing: sat before its leaf is up, nodding, at its ball, at the
+    // laptop, on its feet. Up again under the leaf. Not off the ground, or
+    // pleased, or its face up close.
+    const isBared = v.leaf !== 2 && v.leaf !== 3 && v.kind !== 'sleep'
+    return isRainy() && isBared && v.lift === 0 && v.face < 0 && v.eyes !== 'happy' ? { ...v, earsBack: EARS_BACK } : v
   }
 
   const push = () => {
@@ -1887,7 +1893,7 @@ export function createCat(env: CatEnv): Cat {
         const pour = leaf === 2 ? pourStage() : 0
         // Tipped back up, the pool is off it.
         const pool = pourT >= POUR_OVER + POUR_HOLD ? 0 : poolStage()
-        const held = { ...v, leaf, headDy: leaf === 2 ? 2 : 0, pool, pour }
+        const held = { ...v, leaf, headDy: leaf === 2 ? LEAF_DUCK : 0, pool, pour }
         if (leaf !== 2) return held
         // Pouring, it looks up at the leaf's low side, where the rain runs off.
         if (pour !== 0) return isLooking() ? held : { ...held, ox: v.facing, oy: -1 }
@@ -1906,7 +1912,10 @@ export function createCat(env: CatEnv): Cat {
                   ? 1
                   : 0
               : null
-        const watching = { ...(gaze === null ? held : { ...held, ox: v.facing, oy: gaze }), bat: batStage() }
+        // Reaching for the bead it cranes up after its paw: its head is ducked
+        // the less, the further up the paw is.
+        const bat = batStage()
+        const watching = { ...(gaze === null ? held : { ...held, ox: v.facing, oy: gaze }), bat, headDy: held.headDy - bat }
         if (!isBead) return watching
         const size = dripT < LEAF_DRIP - LEAF_BEAD[1] ? 1 : 2
         return { ...watching, clumps: [...v.clumps, { x: round(tip - (size * PW) / 2), y: round((LEAF.tipUp - size) * PH), size }] }

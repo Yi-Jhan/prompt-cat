@@ -19,6 +19,7 @@ import {
   LEAF_BAT,
   LEAF_BEAD,
   LEAF_DRIP,
+  LEAF_DUCK,
   LEAF_RISE,
   LEAF_WATCH,
   MAX_PRINTS,
@@ -763,7 +764,7 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
   expect(ticks.every(t => t.v.cap === 0 && t.v.prints.length === 0)).toBe(true)
 })
 
-test('on its feet in the rain, side on, its ears are laid back: at a stand, a walk or a run, and not sat, nor off the ground, nor pleased; under a clear sky, in the snow, or asked for less motion, they are up', () => {
+test('out in the rain with no leaf over it its ears are laid back, whatever it is doing on the ground: sat before its leaf is up, nodding, at its ball, on its feet; under its leaf they are up again; not pleased, nor off the ground; under a clear sky, in the snow, or asked for less motion, they are up', () => {
   const watch = (props: Partial<CatProps>, isReduced = false) => {
     const views: View[] = []
     const size = { columns: 120, rows: 3 }
@@ -777,17 +778,28 @@ test('on its feet in the rain, side on, its ears are laid back: at a stand, a wa
     return seen
   }
   const rainy = watch({ rain: true, busy: true })
-  const isAfoot = (v: View) => (v.kind === 'side' || v.kind === 'run') && v.lift === 0 && v.eyes !== 'happy'
-  // It walks, and it sits, in that time; and its ears are back for the one and not the other.
-  expect(rainy.filter(v => v.kind === 'side' && v.legs !== rainy[0]!.legs).length).toBeGreaterThan(50)
-  expect(rainy.filter(v => v.kind === 'sit').length).toBeGreaterThan(50)
-  expect(rainy.every(v => v.earsBack === (isAfoot(v) ? EARS_BACK : 0))).toBe(true)
+  // Nothing over its head, on the ground, and not pleased.
+  const isBared = (v: View) => v.leaf !== 2 && v.leaf !== 3 && v.kind !== 'sleep' && v.lift === 0 && v.face < 0 && v.eyes !== 'happy'
+  expect(rainy.every(v => v.earsBack === (isBared(v) ? EARS_BACK : 0))).toBe(true)
+  const back = (is: (v: View) => boolean) => rainy.filter(v => is(v) && v.earsBack === EARS_BACK).length
+  const up = (is: (v: View) => boolean) => rainy.filter(v => is(v) && v.earsBack === 0).length
+  // Sat: back before its leaf is up, and as it comes up and goes down; up under it.
+  expect(back(v => v.kind === 'sit' && v.leaf === 0)).toBeGreaterThan(50)
+  expect(back(v => v.kind === 'sit' && v.leaf === 1)).toBeGreaterThan(5)
+  expect(up(v => v.kind === 'sit' && v.leaf === 2)).toBeGreaterThan(50)
+  expect(back(v => v.leaf === 2)).toBe(0)
+  // Nodding, at its ball, and on its feet.
+  expect(back(v => v.kind === 'sit' && v.headDx !== 0)).toBeGreaterThan(5)
+  expect(back(v => v.kind === 'yarn')).toBeGreaterThan(5)
+  expect(back(v => v.kind === 'side')).toBeGreaterThan(50)
+  // Pleased, licking itself, they are up.
+  expect(up(v => v.eyes === 'happy')).toBeGreaterThan(5)
   expect(EARS_BACK).toBeGreaterThan(0.5)
   expect(EARS_BACK).toBeLessThan(1)
   for (const [props, isReduced] of [[{ busy: true }, false], [{ busy: true, snow: true }, false], [{ busy: true, rain: true }, true]] as const) {
     const seen = watch(props, isReduced)
     // (Asked for less motion it sits still: it is not on its feet at all.)
-    expect(seen.some(isAfoot)).toBe(!isReduced)
+    expect(seen.some(v => v.kind === 'side')).toBe(!isReduced)
     expect(seen.every(v => v.earsBack === 0)).toBe(true)
   }
 })
@@ -982,7 +994,7 @@ test('sat in the rain it takes a leaf up over itself and says where: none at fir
   expect(Math.abs(ticks[up]!.shelter - (v.x + MIDDLE))).toBeLessThan(1)
   // Ducked a little under it, sitting as it sat.
   expect(v.kind).toBe('sit')
-  expect(v.headDy).toBe(2)
+  expect(v.headDy).toBe(LEAF_DUCK)
   expect(v.x).toBe(ticks[sat]!.v.x)
   step(1)
 })
@@ -1156,6 +1168,8 @@ test('one drop in six, the fourth the first, it bats: a paw up to the bead as it
     expect(beads[k + 1]! - b).toBe(LEAF_DRIP - BAT_EARLY)
     // On its way up as the bead gathers, at it, up yet as the drop is let go, and down.
     expect(paw.slice(0, BAT_RISE * 2 + 3)).toEqual([...up, 2, 2, ...up, 0])
+    // It cranes up after its paw: its head ducked the less, the further up the paw is.
+    expect(held.slice(b, b + BAT_RISE * 2 + 3).map(t => t.v.headDy)).toEqual([...up, 2, 2, ...up, 0].map(bat => LEAF_DUCK - bat))
     expect(held[b + BAT_RISE]!.v.bat).toBe(2)
     expect(hung[b + BAT_RISE]).toBe(true)
     expect(hung[b + BAT_RISE + 2]).toBe(false)

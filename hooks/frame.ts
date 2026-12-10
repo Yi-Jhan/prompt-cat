@@ -728,7 +728,7 @@ export type View = {
   pour: 0 | 1 | 2
   /** A paw up to the bead under the leaf's tip: 0 not, 1 on its way up or down, 2 at it. */
   bat: 0 | 1 | 2
-  /** Its ears laid back, on its feet in the rain: 0 up, to 1 flat. */
+  /** Its ears laid back, out in the rain with no leaf over it: 0 up, to 1 flat. */
   earsBack: number
 }
 
@@ -904,7 +904,7 @@ function sit({ g, v, ox }: PoseArgs): Point {
     eyes: v.eyes,
     ox,
     oy: v.oy,
-    isHatted: v.hat, cap: v.cap,
+    isHatted: v.hat, cap: v.cap, back: v.earsBack,
     ...(isLicking ? { isProfile: true, isTongueOut: true, isSeamed: true, tilt: 0.25 } : {}),
   })
   switch (v.paw) {
@@ -1006,7 +1006,7 @@ function yarn({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 32, 25, 5.5, 5, 'B')
   const hx = 37.5
   const hy = 20
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.45, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.45, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 
@@ -1027,7 +1027,7 @@ function laptop({ g, v, ox }: PoseArgs): Point {
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   const hx = 27
   const hy = 16.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   box(g, 16.5, 37.5, 37.5, 39.6, 'G')
   box(g, 18, 28.5, 36, 37.5, 'G')
   box(g, 18.5, 27.6, 35.5, 28.6, v.legs === 1 ? 'W' : 'C')
@@ -1049,7 +1049,7 @@ function back({ g, v }: PoseArgs): Point {
   const tail: Point[] = [[27, 39], [31, 38.2], [34, 34.5], [34.5 + p, 29.5], [33 + p * 1.5, 26]]
   path(g, tail, 2.6, 'L', 'B')
   path(g, tail, 1.7, 'B')
-  head(g, { cx: 27, cy: 15.8, s: 1, turn: 0, eyes: 'open', ox: 0, oy: 0, isBack: true, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: 27, cy: 15.8, s: 1, turn: 0, eyes: 'open', ox: 0, oy: 0, isBack: true, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [27, 15.8]
 }
 
@@ -1140,7 +1140,7 @@ function crouch({ g, v, ox }: PoseArgs): Point {
   limb(g, [34, 36.5], [45.5, 39.2], 1.8)
   const hx = 39
   const hy = 26 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.6, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.6, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 
@@ -1156,7 +1156,7 @@ function pin({ g, v, ox }: PoseArgs): Point {
   limb(g, [33.5, 37], [47, 39.2], 1.8)
   const hx = 36.5
   const hy = 24.5 + v.headDy
-  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.5, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 0.95, turn: 0.5, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 
@@ -1205,7 +1205,7 @@ function sleep({ g, v }: PoseArgs): Point {
 function peek({ g, v, ox }: PoseArgs): Point {
   const hx = 27
   const hy = 32 + v.peekY
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   if (v.peekY <= 2) {
     for (const px of [18.5, 35.5]) {
       pad(g, px, 39.3, 3.2, 2.2)
@@ -1270,7 +1270,7 @@ function dangle(g: Canvas, v: View, isHeld: boolean): Point {
     path(g, arm, 2.1, 'B')
   }
   const [hx, hy] = place(0.5, 18.5)
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0.2, eyes: v.eyes, ox: 0, oy: 0, tilt: angle, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 
@@ -1296,7 +1296,7 @@ function land({ g, v }: PoseArgs): Point {
   }
   const hx = 27
   const hy = 22
-  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true, isHatted: v.hat, cap: v.cap })
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox: 0, oy: 0, isSeamed: true, isHatted: v.hat, cap: v.cap, back: v.earsBack })
   return [hx, hy]
 }
 

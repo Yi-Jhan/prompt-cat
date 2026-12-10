@@ -21,7 +21,7 @@ import {
 import type { Kind, View } from '../hooks/frame'
 import { LEAF, LEAF_DIP, PH, PLANTED, leafFoot, leafTop, plantedFoot, plantedTop, tipDip } from '../hooks/geometry'
 import { REGION_ROWS } from '../hooks/region'
-import { MAX_PRINTS } from '../hooks/sim'
+import { LEAF_DUCK, MAX_PRINTS } from '../hooks/sim'
 
 // What holds of every pose whatever its shapes are tuned to, so a sprite can
 // be redrawn without these changing. Every pose is listed: a new one does not
@@ -592,7 +592,7 @@ test('asleep in the rain the leaf is stuck in the ground by its rump and bent ov
 })
 
 test('the rain pooled on the leaf is more by stages; tipped to pour, the leaf is lower at its tip and where it was at its stalk, the pool run down towards the tip, the frame no bigger than the engine draws', () => {
-  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: 2, ...over }, false)
+  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: LEAF_DUCK, ...over }, false)
   type Frame = ReturnType<typeof held>
   const cells = (f: Frame, code: string) =>
     f.g.flatMap((row, y) => row.flatMap((c, x) => (c === code ? [{ x: x / f.res + f.dx, up: (f.g.length - 1 - y) / f.res }] : [])))
@@ -624,7 +624,7 @@ test('the rain pooled on the leaf is more by stages; tipped to pour, the leaf is
 })
 
 test('batting at the bead, the paw that held the stalk is up on the low side of the leaf: part way, and then under the tip, where the bead hangs; the frame no bigger than the engine draws', () => {
-  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: 2, ...over }, false)
+  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: LEAF_DUCK, ...over }, false)
   type Frame = ReturnType<typeof held>
   const at = (f: Frame, x: number, up: number) => f.g[f.g.length - 1 - Math.floor(up * f.res)]?.[Math.floor((x - f.dx) * f.res)]
   // Just under where the bead hangs, full: nothing there with no paw up, or with it part way.
@@ -643,7 +643,12 @@ test('batting at the bead, the paw that held the stalk is up on the low side of 
   const green = (f: Frame) => f.g.flat().filter(c => c === 'g').length
   expect(green(held({ bat: 2 }))).toBe(green(held({})))
   for (const bat of [1, 2] as const) {
-    for (const hat of [false, true]) expect(boxesWithin(held({ bat, hat, pool: 3 }), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+    // As it is drawn then: its head craned up after the paw.
+    for (const hat of [false, true]) {
+      for (const facing of [1, -1] as const) {
+        expect(boxesWithin(held({ bat, hat, facing, pool: 3, headDy: LEAF_DUCK - bat }), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+      }
+    }
   }
 })
 
@@ -697,6 +702,47 @@ test('laid back, its ears are lower and further out to the sides, the more the f
     expect(laid.top).toBeLessThan(bare.top - 0.5)
     expect(boxesWithin(frameOf({ ...INITIAL_VIEW, ...pose, earsBack: 0.7, hat: true }, false), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
   }
+})
+
+test('sat, nodding, at its ball or at the laptop, its ears are laid back as they are on its feet: lower, and further out to the sides', () => {
+  for (const over of [{}, { headDx: 1.5 }, { kind: 'yarn' }, { kind: 'laptop' }, { leaf: 1 }] as Partial<View>[]) {
+    const pink = (earsBack: number) => {
+      const f = frameOf({ ...INITIAL_VIEW, ...over, earsBack }, false)
+      const cells = f.g.flatMap((row, y) => row.flatMap((c, x) => (c === 'E' ? [{ x: x / f.res + f.dx, up: (f.g.length - 1 - y) / f.res }] : [])))
+      const xs = cells.map(c => c.x)
+      return { n: cells.length, top: Math.max(...cells.map(c => c.up)), wide: Math.max(...xs) - Math.min(...xs) }
+    }
+    const up = pink(0)
+    const back = pink(0.85)
+    expect(up.n).toBeGreaterThan(8)
+    expect(back.n).toBeGreaterThan(8)
+    expect(back.top).toBeLessThan(up.top - 1)
+    expect(back.wide).toBeGreaterThan(up.wide + 3)
+  }
+})
+
+test('under its leaf its head is ducked far enough that its ears are all but whole under the leaf’s edge; ducked less, the leaf hides far more of them', () => {
+  const frame = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, ...over }, false)
+  const at = (f: ReturnType<typeof frame>, x: number, up: number) => f.g[f.g.length - 1 - Math.floor(up * f.res)]?.[Math.floor((x - f.dx) * f.res)]
+  const LEAVES = new Set(['g', 'r', 'w', 'H'])
+  // How much of the ear away from the stalk is behind the leaf, the head
+  // ducked so far: places that are the cat's with no leaf, and the leaf's with it.
+  const hidden = (headDy: number) => {
+    const bare = frame({ headDy })
+    const held = frame({ leaf: 2, headDy })
+    let n = 0
+    for (let x = 29; x <= 42; x += 0.5) {
+      for (let up = 27; up <= 40; up += 0.5) {
+        const under = at(held, x, up)
+        if (at(bare, x, up) != null && under != null && LEAVES.has(under)) n++
+      }
+    }
+    return n
+  }
+  expect(hidden(0)).toBeGreaterThan(hidden(2))
+  expect(hidden(2)).toBeGreaterThan(20)
+  expect(hidden(LEAF_DUCK)).toBeLessThan(hidden(2) / 2)
+  expect(LEAF_DUCK).toBeGreaterThan(2)
 })
 
 test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {
