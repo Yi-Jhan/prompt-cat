@@ -9,10 +9,11 @@
 // main-loop tool calls that change things (edits,
 // writes, commands) running now. oops: counts main-loop tool calls that
 // reported an error, tests aside. pass, fail: count main-loop test runs
-// that passed and failed. snow: it snows in this conversation (hooks/weather.ts:
-// in most from December to February, and always at Christmas), so the cat
-// sits on a snow field with snow falling (hooks/snow.tsx), a snowman standing
-// in it (hooks/snowman.tsx). rain: it rains in this conversation (now and
+// that passed and failed. snow: snow lies in this conversation (hooks/weather.ts:
+// it snows in most from December to February, and always at Christmas), so
+// the cat sits on a snow field (hooks/snow.tsx), a snowman standing in it
+// (hooks/snowman.tsx). thaw: that snow lies under a clear winter sky, so it
+// has settled thinner and none falls; never without snow. rain: it rains in this conversation (now and
 // then, in any month), so rain falls about the cat (hooks/rain.tsx)
 // and its running kicks up water. Never both. terrain: the conversation's
 // seed, set once for it and 0 before then: its sky is drawn from it, and the
@@ -30,6 +31,7 @@ declare module 'claude-code' {
       pass: number
       fail: number
       snow: boolean
+      thaw: boolean
       rain: boolean
       terrain: number
       idle: boolean

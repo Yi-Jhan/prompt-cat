@@ -20,6 +20,9 @@ const beside = (columns: number) =>
 const DECEMBER = when('snow', 1796860800000)
 const LATER = when('snow', DECEMBER + 3_600_000)
 const FEBRUARY = when('snow', 1803772800000)
+// A clear conversation in winter, begun from 00:00 UTC on 10 December 2026:
+// the snow that fell lies thinner.
+const THAW = when('clear', 1796860800000)
 const MARCH = 1803859200000
 const JULY = 1782864000000
 
@@ -77,6 +80,7 @@ test('the snowman fits a drawing of its own, smooth', () => {
 
 for (const [name, now, isWinter] of [
   ['December', DECEMBER, true],
+  ['a clear conversation in December', THAW, true],
   ['the last of February', FEBRUARY, true],
   ['the first of March', MARCH, false],
   ['July', JULY, false],
@@ -96,9 +100,16 @@ for (const [name, now, isWinter] of [
   })
 }
 
-for (const columns of [60, 120, 260, 600]) {
-  test(`at ${columns} columns the snowman stands whole in the field's right third, short of its end, its foot in the snow`, async ($, on) => {
-    mock.clock(on, { now: DECEMBER })
+for (const [columns, now, sky] of [
+  [60, DECEMBER, 'snowing'],
+  [120, DECEMBER, 'snowing'],
+  [260, DECEMBER, 'snowing'],
+  [600, DECEMBER, 'snowing'],
+  [120, THAW, 'clear'],
+  [600, THAW, 'clear'],
+] as const) {
+  test(`at ${columns} columns, ${sky}, the snowman stands whole in the field's right third, short of its end, its foot in the snow`, async ($, on) => {
+    mock.clock(on, { now })
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount(beside(columns))

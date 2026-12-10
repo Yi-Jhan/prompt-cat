@@ -7,7 +7,7 @@ import { SNOWMAN_DEFAULTS, propsOf } from './props'
 import type { SnowmanProps } from './props'
 
 // ---------------------------------------------------------------------------
-// The snowman: it stands in the snow field all winter.
+// The snowman: it stands in the snow field wherever one lies, settled or not.
 //
 // Drawn by a Client of its own, under the snow's: the field lies over its
 // foot, the flakes fall in front of it, and their falling never redraws it.
@@ -31,7 +31,7 @@ const SNOWMAN_TO = 0.88
 // left end, where the cat starts, by a cat's width: the snowman is not
 // behind it. Where in its stretch of that, the seed says: each field has its
 // snowman somewhere of its own.
-function placeOf(seed: number, columns: number): { left: number; bottom: number } | null {
+function placeOf(seed: number, columns: number, isSettled: boolean): { left: number; bottom: number } | null {
   const half = (SNOWMAN_W * PW) / 2
   const least = SNOW_EDGE + SNOW_TAPER + CW * PW + half
   const most = columns - SNOW_EDGE - SNOW_TAPER - half
@@ -43,7 +43,7 @@ function placeOf(seed: number, columns: number): { left: number; bottom: number 
   const left = Math.round((middle - half) / PW) * PW
   // The field under it, at its lowest: it stands in the snow, not over a dip.
   let depth = Infinity
-  for (let px = 0; px <= SNOWMAN_W; px++) depth = Math.min(depth, fieldDepth(left / PW + px, seed, columns))
+  for (let px = 0; px <= SNOWMAN_W; px++) depth = Math.min(depth, fieldDepth(left / PW + px, seed, columns, isSettled))
   return { left, bottom: Math.max(0, depth - SNOWMAN_SINK) * PH }
 }
 
@@ -53,13 +53,13 @@ let drawnFor = ''
 let drawn: RenderElement[] = []
 
 const snowmanClient: ClientModule<SnowmanProps> = (props, surface) => {
-  const { terrain } = propsOf(SNOWMAN_DEFAULTS, props)
+  const { terrain, thaw } = propsOf(SNOWMAN_DEFAULTS, props)
   const { Box } = surface.elements
   const { columns } = surface
-  const key = `${terrain},${columns}`
+  const key = `${terrain},${columns},${thaw}`
   if (key !== drawnFor) {
     drawnFor = key
-    const place = columns > 0 ? placeOf(terrain, columns) : null
+    const place = columns > 0 ? placeOf(terrain, columns, thaw) : null
     const man = snowman()
     // Each of its pixels the size of the cat's, placed up from the region's
     // bottom edge, which stays put as the region grows or shrinks.

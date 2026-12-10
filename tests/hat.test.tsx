@@ -46,25 +46,31 @@ for (const [name, now, isHatted] of [
   })
 }
 
-// The hat goes by the month and not by the sky: December has clear conversations too.
-test('in a clear conversation in December the cat wears its hat, with no snow about it', async ($, on) => {
-  const clear = when('clear', DECEMBER_1)
-  expect(clear).toBeLessThan(DECEMBER_1 + 86_400_000)
-  mock.clock(on, { now: clear })
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  const ui = await $.ui.mount(BESIDE)
-  await ui.resize({ columns: COLUMNS, rows: ROWS, in: 'cat' })
-  await ui.advance(300)
-  const boxes = (await ui.findAll({ type: 'Box', in: 'cat' })) as Drawn[]
-  expect(boxes.filter(b => b.props?.backgroundColor === COLORS.M).length).toBeGreaterThan(3)
-  // No field for its feet to sink into, and neither the snow nor the snowman is drawn.
-  expect(boxes.filter(b => b.props?.backgroundColor === COLORS.A).length).toBe(0)
-  for (const key of ['snow', 'snowman', 'rain']) {
-    expect(((await ui.findAll({ type: 'Box', in: key }).catch(() => [])) as Drawn[]).length).toBe(0)
-  }
-  await ui.unmount()
-})
+// The hat goes by the month and not by the sky: December has clear and rainy
+// conversations too. Under a clear sky the snow that fell still lies; rain
+// leaves none.
+for (const [sky, isSnowy] of [['clear', true], ['rain', false]] as const) {
+  test(`in a ${sky} conversation in December the cat wears its hat; snow lies about it: ${isSnowy}`, async ($, on) => {
+    const now = when(sky, DECEMBER_1)
+    expect(now).toBeLessThan(DECEMBER_1 + 86_400_000)
+    mock.clock(on, { now })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount(BESIDE)
+    for (const key of ['cat', 'snow', 'snowman', 'rain']) await ui.resize({ columns: COLUMNS, rows: ROWS, in: key }).catch(() => undefined)
+    await ui.advance(300)
+    const boxes = (await ui.findAll({ type: 'Box', in: 'cat' })) as Drawn[]
+    expect(boxes.filter(b => b.props?.backgroundColor === COLORS.M).length).toBeGreaterThan(3)
+    // The strip of the field its feet sink into, and the field and the snowman under it.
+    const drawnIn = async (key: string) =>
+      ((await ui.findAll({ type: 'Box', in: key }).catch(() => [])) as Drawn[]).filter(b => b.props?.backgroundColor !== undefined).length
+    expect(boxes.filter(b => b.props?.backgroundColor === COLORS.A).length).toBe(isSnowy ? 1 : 0)
+    expect((await drawnIn('snow')) > 0).toBe(isSnowy)
+    expect((await drawnIn('snowman')) > 0).toBe(isSnowy)
+    expect((await drawnIn('rain')) > 0).toBe(!isSnowy)
+    await ui.unmount()
+  })
+}
 
 // Every pose is listed: a new one does not compile until it is here, and so
 // does not go bareheaded in December.

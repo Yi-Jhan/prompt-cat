@@ -3,7 +3,7 @@ import type { Register, Timer } from 'claude-code'
 
 import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
 import type { CatProps, RainProps, SnowProps, SnowmanProps } from './props'
-import { monthOf, seedAt, skyOf } from './weather'
+import { monthOf, seedAt, skyOf, snowLies } from './weather'
 import { tallyOf, workOf } from './work'
 
 const LONG_TURN_MS = 10_000
@@ -17,6 +17,7 @@ const oops = atom({ plugin: 'prompt-cat', key: 'oops' } as const, 0)
 const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
 const fail = atom({ plugin: 'prompt-cat', key: 'fail' } as const, 0)
 const snow = atom({ plugin: 'prompt-cat', key: 'snow' } as const, false)
+const thaw = atom({ plugin: 'prompt-cat', key: 'thaw' } as const, false)
 const rain = atom({ plugin: 'prompt-cat', key: 'rain' } as const, false)
 const terrain = atom({ plugin: 'prompt-cat', key: 'terrain' } as const, 0)
 // The cat is asleep with nobody near, as it last said: the snow and the rain
@@ -50,10 +51,13 @@ export const register: Register = on => {
     await update($, typing, () => 0)
     const now = await $.clock.now()
     // A new conversation gets a seed of its own; a reload keeps it. From it
-    // come its sky (weather.ts), snow, rain or neither, and its snow field.
+    // come its sky (weather.ts), snow, rain or neither, and its snow field,
+    // which lies on under a clear winter sky: the thaw.
     const seed = await update($, terrain, was => was || seedAt(now))
     const sky = skyOf(now, seed)
-    await update($, snow, () => sky === 'snow')
+    const isSnowy = snowLies(now, sky)
+    await update($, snow, () => isSnowy)
+    await update($, thaw, () => isSnowy && sky !== 'snow')
     await update($, rain, () => sky === 'rain')
     await update($, hat, () => monthOf(now) === HAT_MONTH)
     return next(e)
@@ -152,14 +156,16 @@ export const register: Register = on => {
     }
 
     // What falls lies under the cat, each a Client of its own: its falling
-    // redraws it alone, and the cat's drawing stays the cat's size. The snow:
+    // redraws it alone, and the cat's drawing stays the cat's size. The snow,
+    // falling or settled in the thaw:
     // under it stands the snowman, a Client of its own again, so the field
     // lies over its foot and the three drawings each stay inside what the
     // engine draws. The rain: its drops alone.
     const isIdle = await read($, idle)
     const seed = await read($, terrain)
-    const snowProps: SnowProps = { terrain: seed, idle: isIdle }
-    const snowmanProps: SnowmanProps = { terrain: seed }
+    const isThaw = await read($, thaw)
+    const snowProps: SnowProps = { terrain: seed, thaw: isThaw, idle: isIdle }
+    const snowmanProps: SnowmanProps = { terrain: seed, thaw: isThaw }
     const rainProps: RainProps = { idle: isIdle }
     const sky = isSnowy
       ? [

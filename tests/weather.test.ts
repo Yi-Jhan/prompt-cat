@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SKIES, monthOf, seedAt, skyOf } from '../hooks/weather'
+import { SKIES, monthOf, seedAt, skyOf, snowLies } from '../hooks/weather'
 import type { Sky } from '../hooks/weather'
 
 const HOUR = 3_600_000
@@ -117,5 +117,14 @@ test('on 24 and 25 December it always snows, wherever the person is', () => {
   // Before and after, a conversation may be clear, as on any winter day.
   for (const at of [EVE - 14 * HOUR - 1, EVE + 2 * DAY + 12 * HOUR]) {
     expect(SEEDS.slice(0, 200).some(seed => skyOf(at, seed) === 'clear')).toBe(true)
+  }
+})
+
+test('snow lies while it snows, and in winter under a clear sky too; rain leaves none, and out of winter a clear sky has none', () => {
+  for (let month = 1; month <= 12; month++) {
+    const isWinter = [12, 1, 2].includes(month)
+    expect(snowLies(MID[month]!, 'snow')).toBe(true)
+    expect(snowLies(MID[month]!, 'clear')).toBe(isWinter)
+    expect(snowLies(MID[month]!, 'rain')).toBe(false)
   }
 })

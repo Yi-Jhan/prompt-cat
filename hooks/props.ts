@@ -19,14 +19,17 @@ type Kept = PluginState['prompt-cat']
  */
 export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | 'snow' | 'rain' | 'hat'> & { typing: boolean }
 
-/** What the snow is handed: its field's seed, and whether it may fall in steps. */
-export type SnowProps = Pick<Kept, 'terrain' | 'idle'>
+/**
+ * What the snow is handed: its field's seed, whether it is the thaw (the
+ * field settled, nothing falling), and whether it may fall in steps.
+ */
+export type SnowProps = Pick<Kept, 'terrain' | 'thaw' | 'idle'>
 
 /** What the rain is handed: whether it may fall in steps. */
 export type RainProps = Pick<Kept, 'idle'>
 
-/** What the snowman is handed: the seed of the field it stands in. */
-export type SnowmanProps = Pick<Kept, 'terrain'>
+/** What the snowman is handed: the seed of the field it stands in, and whether that has settled. */
+export type SnowmanProps = Pick<Kept, 'terrain' | 'thaw'>
 
 export const CAT_DEFAULTS: CatProps = {
   busy: false,
@@ -42,6 +45,7 @@ export const CAT_DEFAULTS: CatProps = {
 
 export const SNOW_DEFAULTS: SnowProps = {
   terrain: 0,
+  thaw: false,
   idle: false,
 }
 
@@ -51,6 +55,7 @@ export const RAIN_DEFAULTS: RainProps = {
 
 export const SNOWMAN_DEFAULTS: SnowmanProps = {
   terrain: 0,
+  thaw: false,
 }
 
 /** Props as handed over, each key kept where it has its default's type. */

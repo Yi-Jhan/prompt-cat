@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { PH } from '../hooks/geometry'
 import { when } from './sky'
 
 const COLUMNS = 120
@@ -205,4 +206,43 @@ for (const now of [DECEMBER, LATER, DECEMBER]) {
 
 test('the three snow fields above were all drawn', () => {
   expect(fields.length).toBe(3)
+})
+
+// A clear conversation in winter, begun from 00:00 UTC on 10 December 2026.
+const THAW = when('clear', 1796860800000)
+const topOf = (all: Drawn[]) => Math.max(...all.map(b => (b.props?.bottom ?? 0) + ((b.props as { height?: number })?.height ?? 0)))
+
+test('in a clear winter conversation the snow that fell lies thinner and flatter, none falls, and nothing of it is redrawn', async ($, on) => {
+  mock.clock(on, { now: THAW })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(BESIDE)
+  await resizeAll(ui)
+  await ui.advance(300)
+
+  const all = await snowOf(ui)
+  expect(coloured(all, FIELD).length).toBeGreaterThan(5)
+  // Its crest is three sprite pixels up at least and four and a half at most.
+  const top = topOf(coloured(all, CREST))
+  expect(top).toBeGreaterThan(3 * PH)
+  expect(top).toBeLessThanOrEqual(4.5 * PH + 0.01)
+  expect(flakesOf(all).length).toBe(0)
+  // The cat's feet sink into it all the same.
+  expect(coloured(await ui.findAll({ type: 'Box', in: 'cat' }), FIELD).length).toBe(1)
+
+  const snow = async () => JSON.stringify(await ui.drawn({ in: 'snow' }))
+  expect(await changes(ui, 20, snow)).toBe(0)
+  expect(flakesOf(await snowOf(ui)).length).toBe(0)
+  await ui.unmount()
+})
+
+test('while it snows the field lies deeper than the snow a clear sky leaves', async ($, on) => {
+  mock.clock(on, { now: DECEMBER })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(BESIDE)
+  await resizeAll(ui)
+  await ui.advance(300)
+  expect(topOf(coloured(await snowOf(ui), CREST))).toBeGreaterThan(4.5 * PH + 0.01)
+  await ui.unmount()
 })

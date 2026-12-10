@@ -105,7 +105,7 @@ let latest: RainProps = RAIN_DEFAULTS
 
 const rain: ClientModule<RainProps, Fall> = (props, surface) => {
   latest = propsOf(RAIN_DEFAULTS, props)
-  if (surface.state === undefined) startFall(surface, () => latest.idle, IDLE_EVERY)
+  if (surface.state === undefined) startFall(surface, () => (latest.idle ? IDLE_EVERY : 1))
 
   const { Box } = surface.elements
   const { columns } = surface

@@ -71,6 +71,16 @@ const isChristmas = (ms: number): boolean =>
     return month === 12 && (day === 24 || day === 25)
   })
 
+// The months snow lies in whenever it is not raining: winter.
+const WINTER = new Set([12, 1, 2])
+
+/**
+ * Whether snow lies on the ground at a time, under such a sky: while it
+ * snows; and in winter under a clear sky too, what fell before, thinner.
+ * Rain leaves none.
+ */
+export const snowLies = (ms: number, sky: Sky): boolean => sky === 'snow' || (sky === 'clear' && WINTER.has(monthOf(ms)))
+
 /**
  * The sky of the conversation with this seed, at a time in milliseconds since
  * the epoch: its lot against the shares of the month it is. At Christmas it

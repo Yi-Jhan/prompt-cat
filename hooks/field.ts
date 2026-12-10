@@ -9,6 +9,10 @@ import { PW, SNOW_EDGE, SNOW_TAPER, clamp } from './geometry'
 // The field's depth in sprite pixels: its drifts lie between these.
 const SNOW_MIN = 3
 const SNOW_MAX = 8
+// Under a clear sky, what fell has settled: its drifts stand this much of
+// their height over the least, between 3 and 4.5 sprite pixels. No shallower:
+// the cat's feet and the snowman's foot are sunk in it as in any field.
+const SETTLED = 0.3
 
 // A number in [0, 1) from two whole numbers, the same every time.
 export function hash(a: number, b: number): number {
@@ -49,7 +53,8 @@ function snowBank(column: number, columns: number): number {
 }
 
 // The field's depth in sprite pixels, at a sprite pixel across a region so
-// many columns wide, its ends sloping away.
-export function fieldDepth(x: number, seed: number, columns: number): number {
-  return snowDepth(x, seed) * snowBank(x * PW, columns)
+// many columns wide, its ends sloping away; settled, under a clear sky.
+export function fieldDepth(x: number, seed: number, columns: number, isSettled = false): number {
+  const depth = snowDepth(x, seed)
+  return (isSettled ? SNOW_MIN + (depth - SNOW_MIN) * SETTLED : depth) * snowBank(x * PW, columns)
 }

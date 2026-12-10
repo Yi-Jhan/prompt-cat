@@ -11,6 +11,8 @@ import type { SnowProps } from './props'
 
 // ---------------------------------------------------------------------------
 // Snow: a field along the prompt's edge, and flakes drifting down onto it.
+// Under a clear winter sky (the thaw) the field lies there settled, and
+// nothing falls.
 //
 // Drawn by a Client of its own under the cat's, so the flakes moving redraw
 // the snow alone and never the cat, and neither drawing grows past what the
@@ -103,12 +105,12 @@ function stand(heights: readonly number[], steps: number, colour: string): Rect[
 type Field = { rects: Rect[]; across: number; fine: number }
 let fieldKey = ''
 let field: Field = { rects: [], across: 0, fine: 1 }
-function snowField(seed: number, columns: number): Field {
-  const key = `${seed},${columns}`
+function snowField(seed: number, columns: number, isSettled: boolean): Field {
+  const key = `${seed},${columns},${isSettled}`
   if (key === fieldKey) return field
   for (const [fine, steps] of FIELD_FINENESS) {
     const across = Math.floor((columns / PW) * fine)
-    const depth = Array.from({ length: across }, (_, x) => fieldDepth((x + 0.5) / fine, seed, columns) * fine)
+    const depth = Array.from({ length: across }, (_, x) => fieldDepth((x + 0.5) / fine, seed, columns, isSettled) * fine)
     // The white, then the field over it, its top the crest's depth down.
     const rects = [
       ...stand(depth.map(d => Math.round(d * steps)), steps, CREST),
@@ -158,7 +160,7 @@ let fieldDrawn: RenderElement[] = []
 
 const snow: ClientModule<SnowProps, Fall> = (props, surface) => {
   latest = propsOf(SNOW_DEFAULTS, props)
-  if (surface.state === undefined) startFall(surface, () => latest.idle, IDLE_EVERY)
+  if (surface.state === undefined) startFall(surface, () => (latest.thaw ? 0 : latest.idle ? IDLE_EVERY : 1))
 
   const { Box } = surface.elements
   const { columns } = surface
@@ -178,7 +180,7 @@ const snow: ClientModule<SnowProps, Fall> = (props, surface) => {
   )
 
   // The field's pixels, stretched a hair so they end at the region's edge.
-  const fieldNow = snowField(latest.terrain, columns)
+  const fieldNow = snowField(latest.terrain, columns, latest.thaw)
   if (fieldNow !== fieldDrawnFrom) {
     fieldDrawnFrom = fieldNow
     const pw = columns / fieldNow.across
@@ -186,8 +188,8 @@ const snow: ClientModule<SnowProps, Fall> = (props, surface) => {
     fieldDrawn = fieldNow.rects.map(r => box(r.x * pw, r.y * ph, r.w * pw, r.h * ph, r.c))
   }
 
-  // Asked for less motion, the field lies there and nothing falls.
-  const flakes = surface.isMotionReduced ? [] : snowFlakes(surface.state?.t ?? 0, columns, REGION_ROWS, latest.terrain)
+  // Asked for less motion, or in the thaw, the field lies there and nothing falls.
+  const flakes = surface.isMotionReduced || latest.thaw ? [] : snowFlakes(surface.state?.t ?? 0, columns, REGION_ROWS, latest.terrain)
   const flake = (f: Flake) => box(f.x, f.y, f.size * PW, f.size * PH, f.size === 2 ? NEAR : FAR)
 
   // Back to front: the field, far flakes, near flakes. The cat is drawn over
