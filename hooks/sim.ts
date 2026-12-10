@@ -973,7 +973,7 @@ export function createCat(env: CatEnv): Cat {
   }
 
   // Asleep with nobody near: nothing of the cat moves but its breath, and
-  // the snow may fall in steps.
+  // the snow or the rain may fall in steps.
   const isIdle = () => sim.pose === 'sleep' && pointerX === null
 
   // Tells the hooks module what it keeps for the cat, in one word (a second

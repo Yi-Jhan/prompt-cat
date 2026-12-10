@@ -99,7 +99,7 @@ export const register: Register = on => {
 
   // The cat asks for rows: the region is held there until LEASE_MS past its
   // last ask, each ask replacing the last one's deadline. The same word says
-  // whether it is idle, handed on to the snow.
+  // whether it is idle, handed on to the snow and the rain.
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'cat') return next(e)
     const asked = rowsOf(e.data)

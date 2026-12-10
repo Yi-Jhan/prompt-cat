@@ -18,7 +18,7 @@ const DAY_MS = 24 * HOUR_MS
  * snows in and how many it rains in; the rest are clear. In winter it snows
  * in most, and now and then a cold rain falls instead. Out of winter it
  * never snows, and it rains now and then: most in the plum rains of May and
- * June, least in autumn.
+ * June, least in October and November.
  */
 export const SKIES: Readonly<Record<number, readonly [snow: number, rain: number]>> = {
   1: [60, 15],

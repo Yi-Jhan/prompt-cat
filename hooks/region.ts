@@ -9,9 +9,9 @@ import type { CatMessage } from '../types'
 // numbers and the shape of that word here, and nothing else is shared.
 //
 // The same word says whether the cat is idle: asleep with nobody near. The
-// hooks module hands that on to the snow (snow.tsx), which then falls in
-// steps. One word for both, as a second post in the same frame would replace
-// the first.
+// hooks module hands that on to the snow (snow.tsx) and the rain (rain.tsx),
+// which then fall in steps. One word for both, as a second post in the same
+// frame would replace the first.
 // ---------------------------------------------------------------------------
 
 // The region with nothing asking for more.

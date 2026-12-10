@@ -677,7 +677,7 @@ export type View = {
   isTwitching: boolean
   /** Tick of the big face, -1 when it is not up. */
   face: number
-  /** Winter: the cat sits in the snow (the snow itself is snow.tsx's). */
+  /** Snow lies, falling or settled: the cat sits in it (the snow itself is snow.tsx's). */
   snow: boolean
   /** A rainy day: its running kicks up water (the rain itself is rain.tsx's). */
   rain: boolean
@@ -1776,7 +1776,8 @@ export function starFrame(stage: number): Grid {
 }
 
 // ---------------------------------------------------------------------------
-// The snowman, standing on the snow field all winter (snow.tsx places it).
+// The snowman, standing in the snow field wherever one lies (snowman.tsx
+// places it).
 // ---------------------------------------------------------------------------
 
 /** The snowman's box, in sprite pixels: it stands on the box's bottom edge. */

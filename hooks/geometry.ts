@@ -1,8 +1,9 @@
 // ---------------------------------------------------------------------------
-// What the cat's drawing (cat.tsx) and the snow's (snow.tsx) share: the size
+// What the cat's drawing (cat.tsx) shares with those under it, the snow's
+// (snow.tsx), the snowman's (snowman.tsx) and the rain's (rain.tsx): the size
 // of a sprite pixel, where the snow field lies, and how a grid of pixels is
-// merged into boxes. The two are drawn in the same region, one over the
-// other, so these must agree.
+// merged into boxes. They are drawn in the same region, one over another, so
+// these must agree.
 // ---------------------------------------------------------------------------
 
 // A cell's width over its height on screen. The surface does not say, so it

@@ -2,8 +2,8 @@ import type { PluginState } from 'claude-code'
 
 // ---------------------------------------------------------------------------
 // What each drawing is handed: its props' types, picked from what is kept
-// (types/index.d.ts), so a change there reaches the hooks module and both
-// drawings; what each holds before the hooks module has said anything; and
+// (types/index.d.ts), so a change there reaches the hooks module and every
+// drawing; what each holds before the hooks module has said anything; and
 // how what it is handed is checked, each key as its default's type, or the
 // default. A key missing from a default, or from register.tsx's props, does
 // not compile.
