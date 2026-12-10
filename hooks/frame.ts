@@ -387,7 +387,7 @@ type HeadSpec = {
   isSmiling?: boolean
   /** The sprite-left ear flicks outward. */
   isTwitching?: boolean
-  /** Both ears laid back, out to the sides: 0 up, to 1 as flat as startled ones. */
+  /** Both ears laid back, their tips out to the sides: 0 up, to 1 flat. */
   back?: number
   /** Seen from behind: no face. */
   isBack?: boolean
@@ -468,6 +468,9 @@ function eye(g: Canvas, ex: number, ey: number, rx: number, ry: number, h: HeadS
 const EAR_INNER = 0.55
 // How far a startled ear turns out (radians): about 60°.
 const EAR_FLAT_ANGLE = Math.PI / 3
+// How far of that a startled ear's tip goes: not all the way, so the pink of
+// the ear still shows past the fur on end.
+const EAR_SHOCK = 0.9
 
 // A Santa hat, worn over one ear in that ear's place: a red cone standing on
 // a fur brim, its tip bent over and hanging to the outside, a fur bobble on
@@ -575,10 +578,10 @@ function head(g: Canvas, h: HeadSpec) {
   const shift = h.turn * 2.8 * s
   const earShift = h.turn * 1.2 * s
   const tilt = h.tilt ?? 0
-  // Startled: both ears turn out and back, flat to the sides.
+  // Startled: the tips of both ears go out and back, flat to the sides.
   const isFlat = h.eyes === 'shock'
-  // How far the ears are turned: all the way startled, or as far as they are laid back.
-  const laid = isFlat ? 1 : (h.back ?? 0)
+  // How far the ears' tips are turned: startled, or as far as they are laid back.
+  const laid = isFlat ? EAR_SHOCK : (h.back ?? 0)
   // The hat, where it is worn: drawn once the head is, its brim over the brow.
   let worn: Hat | null = null
   for (const side of [-1, 1]) {
@@ -588,7 +591,7 @@ function head(g: Canvas, h: HeadSpec) {
     // pixels; turned with a startled ear (isTurned), then with the head.
     const place = (out: number, rise: number, turned = laid): Point => {
       let p: Point = [ex + side * out * s, cy - up * rise * s]
-      // Startled or laid back, turned about where the ear meets the head, tip outward.
+      // The tip of a startled or laid-back ear: turned about where the ear meets the head, outward.
       if (turned !== 0) p = turnAbout(p, ex + side * 7 * s, cy - up * 6 * s, side * up * EAR_FLAT_ANGLE * turned)
       return turnAbout(p, cx, cy, tilt)
     }
@@ -606,7 +609,10 @@ function head(g: Canvas, h: HeadSpec) {
       }
       continue
     }
-    const [a, b, c] = [place(11.6, 1.5), place(2.2, 7.8), isFlicked ? place(14, 11.5) : place(10.2, 15.5)]
+    // Startled or laid back, the ear's root stays where it is on the head
+    // and only its tip goes over: turned whole, the inner corner of the root
+    // would stand up out of the crown.
+    const [a, b, c] = [place(11.6, 1.5, 0), place(2.2, 7.8, 0), isFlicked ? place(14, 11.5) : place(10.2, 15.5)]
     triangle(g, a, b, c, 'B')
     if (h.isBack) continue
     // The inside of the ear: the same shape drawn smaller about its middle,
@@ -722,7 +728,7 @@ export type View = {
   pour: 0 | 1 | 2
   /** A paw up to the bead under the leaf's tip: 0 not, 1 on its way up or down, 2 at it. */
   bat: 0 | 1 | 2
-  /** Its ears laid back, walking or running in the rain: 0 up, to 1 as flat as startled ones. */
+  /** Its ears laid back, on its feet in the rain: 0 up, to 1 flat. */
   earsBack: number
 }
 

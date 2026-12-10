@@ -371,9 +371,9 @@ export const DRIP_UNDER = 4
 // is a breath in, head back; the sneeze, head down and eyes shut, and so
 // many drops out from under its nose; and back up.
 export const SNEEZE_AFTER = 30
-// On its feet in the rain, side on, its ears are laid back so far: of the
-// way to flat, as a startled cat's are.
-export const EARS_BACK = 0.7
+// On its feet in the rain, side on, its ears are laid back so far, of the
+// way to flat: a little less than a startled cat's.
+export const EARS_BACK = 0.85
 export const SNEEZE_EVERY = 300
 export const SNEEZE_IN = 3
 export const SNEEZE_HOLD = 3

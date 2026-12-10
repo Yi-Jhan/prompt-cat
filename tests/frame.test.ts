@@ -647,10 +647,34 @@ test('batting at the bead, the paw that held the stalk is up on the low side of 
   }
 })
 
-test('laid back, its ears are lower and further out to the sides, the more the further; all the way, they are a startled cat’s; under a hat only the bare one turns; walking or running', () => {
+test('laid back, its ears are lower and further out to the sides, the more the further, their roots where they were: no corner of one stands up out of the crown, laid back or startled; under a hat only the bare one turns; walking or running', () => {
   const cells = (over: Partial<View>, code: string) => {
     const f = frameOf({ ...INITIAL_VIEW, ...over }, false)
     return f.g.flatMap((row, y) => row.flatMap((c, x) => (c === code ? [{ x: x / f.res + f.dx, up: (f.g.length - 1 - y) / f.res }] : [])))
+  }
+  // The top of the cat over a place across it (sprite pixels): how high.
+  const top = (over: Partial<View>, x: number) => {
+    const f = frameOf({ ...INITIAL_VIEW, ...over }, false)
+    const col = Math.floor((x - f.dx) * f.res)
+    const y = f.g.findIndex(row => row[col] != null)
+    // Nothing of the cat there: 0, the ground.
+    return y < 0 ? 0 : (f.g.length - 1 - y) / f.res
+  }
+  // Side on at a walk or a stand, the head's middle is here (frame.ts's side).
+  const HEAD = 38.5
+  for (const turn of [0.6, 0.1]) {
+    for (const way of [-1, 1]) {
+      // From the middle of the crown out towards an ear the head falls away,
+      // as a bare crown does: the ear's edge comes up out of it further out.
+      const laid = { kind: 'side', turn, legs: 1, earsBack: 0.7 } as const
+      expect(top(laid, HEAD + way * 5)).toBeLessThan(top(laid, HEAD + way * 2.5))
+      expect(top(laid, HEAD + way * 13)).toBeGreaterThan(top(laid, HEAD + way * 5) + 1)
+      // Startled, the same: its ears flat, out past the sides of its head, and no corner up out of the crown.
+      const shocked = { kind: 'side', turn, legs: 1, eyes: 'shock' } as const
+      expect(top(shocked, HEAD + way * 5)).toBeLessThan(top(shocked, HEAD + way * 2.5))
+      expect(top(shocked, HEAD + way * 14)).toBeGreaterThan(top({ kind: 'side', turn, legs: 1 }, HEAD + way * 14) + 3)
+      expect(top(shocked, HEAD + way * 9)).toBeLessThan(top(laid, HEAD + way * 9))
+    }
   }
   for (const pose of [{ kind: 'side', turn: 0.6, legs: 1 }, { kind: 'run', legs: 1 }] as const) {
     // The pink of the ears: how high it reaches, and how wide it is spread.
@@ -666,8 +690,6 @@ test('laid back, its ears are lower and further out to the sides, the more the f
     expect(back.top).toBeLessThan(part.top - 0.5)
     expect(flat.top).toBeLessThanOrEqual(back.top)
     expect(back.wide).toBeGreaterThan(up.wide + 3)
-    // All the way: as a startled cat's are.
-    expect(cells({ ...pose, earsBack: 1 }, 'E')).toEqual(cells({ ...pose, eyes: 'shock' }, 'E'))
     // Under a hat there is one bare ear, and it turns.
     const bare = ears(0, { hat: true })
     const laid = ears(0.7, { hat: true })
