@@ -93,7 +93,7 @@ for (const [name, now, isWinter] of [
 }
 
 for (const columns of [60, 120, 260, 600]) {
-  test(`at ${columns} columns the snowman stands whole in the field's right half, its foot in the snow`, async ($, on) => {
+  test(`at ${columns} columns the snowman stands whole in the field's right third, short of its end, its foot in the snow`, async ($, on) => {
     mock.clock(on, { now: DECEMBER })
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -106,9 +106,12 @@ for (const columns of [60, 120, 260, 600]) {
     const rights = man.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0))
     const bottoms = man.map(b => b.props?.bottom ?? 0)
     const tops = man.map(b => (b.props?.bottom ?? 0) + (b.props?.height ?? 0))
-    // Its body, the widest of its snow, is all in the right half; all of it is in the region.
+    // Its middle is between 0.68 and 0.88 of the way across: its snow, a
+    // body some two columns wide, is all right of 0.64 and left of 0.92. All
+    // of it is in the region.
     const snow = of(man, COLORS.H)
-    expect(Math.min(...snow.map(b => b.props?.left ?? 0))).toBeGreaterThanOrEqual(columns / 2)
+    expect(Math.min(...snow.map(b => b.props?.left ?? 0))).toBeGreaterThanOrEqual(columns * 0.64)
+    expect(Math.max(...snow.map(b => (b.props?.left ?? 0) + (b.props?.width ?? 0)))).toBeLessThanOrEqual(columns * 0.92)
     expect(Math.min(...lefts)).toBeGreaterThanOrEqual(0)
     expect(Math.max(...rights)).toBeLessThanOrEqual(columns)
     expect(Math.max(...rights) - Math.min(...lefts)).toBeLessThanOrEqual(SNOWMAN_W * PW + 0.01)

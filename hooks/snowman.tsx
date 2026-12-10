@@ -2,7 +2,7 @@ import type { ClientModule, RenderElement } from 'claude-code'
 
 import { fieldDepth, hash } from './field'
 import { CW, SNOWMAN_W, propBoxes, snowman } from './frame'
-import { PH, PW, SEAM, SNOW_EDGE, SNOW_TAPER, round } from './geometry'
+import { PH, PW, SEAM, SNOW_EDGE, SNOW_TAPER, clamp, round } from './geometry'
 import { SNOWMAN_DEFAULTS, propsOf } from './props'
 import type { SnowmanProps } from './props'
 
@@ -20,17 +20,24 @@ import type { SnowmanProps } from './props'
 // underside of its body is out of sight.
 const SNOWMAN_SINK = 3
 
+// Its middle is between these parts of the way across the region: well to
+// the right, off the middle of the box, and short of the field's end.
+const SNOWMAN_FROM = 0.68
+const SNOWMAN_TO = 0.88
+
 // Where it stands over a region so many columns wide: its box's left edge in
 // columns and its foot's height in rows; null where the region has no room
-// for it. On the field's flat, in its right half and clear of its bank
-// there: the cat starts at the left end, a cat's width, and the snowman is
-// not behind it. Where in that, the seed says: each field has its snowman
-// somewhere of its own.
+// for it. On the field's flat, clear of its bank at the right and of the
+// left end, where the cat starts, by a cat's width: the snowman is not
+// behind it. Where in its stretch of that, the seed says: each field has its
+// snowman somewhere of its own.
 function placeOf(seed: number, columns: number): { left: number; bottom: number } | null {
   const half = (SNOWMAN_W * PW) / 2
-  const first = Math.max(columns / 2, SNOW_EDGE + SNOW_TAPER + CW * PW + half)
-  const last = columns - SNOW_EDGE - SNOW_TAPER - half
-  if (last < first) return null
+  const least = SNOW_EDGE + SNOW_TAPER + CW * PW + half
+  const most = columns - SNOW_EDGE - SNOW_TAPER - half
+  if (most < least) return null
+  const first = clamp(columns * SNOWMAN_FROM, least, most)
+  const last = clamp(columns * SNOWMAN_TO, first, most)
   const middle = first + hash(seed, 7) * (last - first)
   // On whole sprite pixels, as the cat's own are.
   const left = Math.round((middle - half) / PW) * PW
