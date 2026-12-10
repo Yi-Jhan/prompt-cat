@@ -4,13 +4,15 @@ import type { ClientPointerType } from 'claude-code'
 import type { CatMessage } from '../types'
 import type { View } from '../hooks/frame'
 import { createCat } from '../hooks/sim'
-import type { CatProps, Pose } from '../hooks/sim'
+import type { Pose } from '../hooks/sim'
+import { CAT_DEFAULTS } from '../hooks/props'
+import type { CatProps } from '../hooks/props'
 
 // The cat's behaviour, run on plain values: no surface, no drawing. Ticks
 // are 100 ms of the cat's time and cost next to nothing here, so a test that
 // needs it asleep simply waits the three minutes.
 
-const QUIET: CatProps = { busy: false, done: 0, typing: 0, oops: 0, pass: 0, fail: 0, snow: false }
+const QUIET: CatProps = CAT_DEFAULTS
 
 function aCat(seed?: number) {
   const views: View[] = []
@@ -149,7 +151,7 @@ for (const [what, act] of [
 }
 
 for (const [what, props, pose] of [
-  ['an edit running', { typing: 1 }, 'type'],
+  ['an edit running', { typing: true }, 'type'],
   ['a tool failing', { oops: 1 }, 'startle'],
   ['tests failing', { fail: 1 }, 'startle'],
   ['tests passing', { pass: 1 }, 'spin'],
@@ -176,9 +178,9 @@ test('carried, dropped, landing and shaking off, it does not react to work', () 
     for (const pose of c.run(ticks)) if (seen[seen.length - 1] !== pose) seen.push(pose)
   }
   // Carried: an edit, an error.
-  c.setProps({ typing: 1, oops: 1 })
+  c.setProps({ typing: true, oops: 1 })
   watch(5)
-  c.setProps({ typing: 0 })
+  c.setProps({ typing: false })
   c.pointer('up', x + 3, 1)
   c.pointer('leave', x + 3, 1)
   // Falling, landing, shaking off: a test run failing at each.

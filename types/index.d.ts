@@ -1,3 +1,7 @@
+// The contract between the hooks module (register.tsx) and its two drawings
+// (cat.tsx, snow.tsx): what is kept, and what the cat says back. The props
+// each drawing is handed are picked from what is kept, in hooks/props.ts.
+
 // busy: a main-loop turn is running. done: counts main-loop turns that
 // answered after more than 10 seconds. rows: how many rows the cat's region
 // takes now, as the cat last asked (hooks/region.ts): three, or more while
@@ -10,11 +14,6 @@
 // seed that field's rises and dips come from, set once for the conversation;
 // 0 before then. idle: the cat last said it is asleep with nobody near, so
 // the snow falls in steps.
-
-// What the cat posts: the rows its region should take from now on, and
-// whether it is idle.
-export type CatMessage = { rows: number; idle: boolean }
-
 declare module 'claude-code' {
   interface PluginState {
     'prompt-cat': {
@@ -31,3 +30,6 @@ declare module 'claude-code' {
     }
   }
 }
+
+/** What the cat posts: the rows its region should take from now on, and whether it is idle. */
+export type CatMessage = { rows: number; idle: boolean }

@@ -3,6 +3,7 @@ import type { ClientPointerEvent } from 'claude-code'
 import { PH, PW, clamp, round } from './geometry'
 import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 import type { CatMessage } from '../types'
+import type { CatProps } from './props'
 import {
   BALL,
   CH,
@@ -39,19 +40,6 @@ import type { Point, View } from './frame'
 // ---------------------------------------------------------------------------
 // Behaviour.
 // ---------------------------------------------------------------------------
-
-export type CatProps = {
-  busy: boolean
-  done: number
-  /** Main-loop tools that change things, running now. */
-  typing: number
-  /** Counts of main-loop tool errors, and of test runs passed and failed. */
-  oops: number
-  pass: number
-  fail: number
-  /** Winter: the cat sits in a snow field, drawn under it (snow.tsx). */
-  snow: boolean
-}
 
 export type Pose =
   | 'sit'
@@ -979,7 +967,7 @@ export function createCat(env: CatEnv): Cat {
   // Before the sleep branch, so counters move on even while it sleeps. What
   // the person is doing with it comes first: those go unremarked, not queued.
   const workStep = () => {
-    if (env.props().typing > 0) typingHold = TYPING_LINGER
+    if (env.props().typing) typingHold = TYPING_LINGER
     else if (typingHold > 0) typingHold--
     if (startleCool > 0) startleCool--
     const canReact = !isPlaying() && POSES[sim.pose].work !== 'ignore'

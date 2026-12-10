@@ -28,19 +28,12 @@ import {
   starFrame,
 } from './frame'
 import type { Code, Rect, View } from './frame'
+import { CAT_DEFAULTS, propsOf } from './props'
+import type { CatProps } from './props'
 import { MID, createCat } from './sim'
-import type { CatProps } from './sim'
 
 // The latest props, set on every draw; there is one cat.
-let latest: CatProps = {
-  busy: false,
-  done: 0,
-  typing: 0,
-  oops: 0,
-  pass: 0,
-  fail: 0,
-  snow: false,
-}
+let latest: CatProps = CAT_DEFAULTS
 
 // Runs the cat's behaviour on the surface: its clock and the pointer in,
 // the view it shows and the words it says out.
@@ -61,15 +54,7 @@ function start(surface: ClientSurface<View>) {
 // ---------------------------------------------------------------------------
 
 const cat: ClientModule<CatProps, View> = (props, surface) => {
-  latest = {
-    busy: props.busy === true,
-    done: typeof props.done === 'number' ? props.done : 0,
-    typing: typeof props.typing === 'number' ? props.typing : 0,
-    oops: typeof props.oops === 'number' ? props.oops : 0,
-    pass: typeof props.pass === 'number' ? props.pass : 0,
-    fail: typeof props.fail === 'number' ? props.fail : 0,
-    snow: props.snow === true,
-  }
+  latest = propsOf(CAT_DEFAULTS, props)
   if (surface.state === undefined) start(surface)
 
   const { Box } = surface.elements

@@ -2,6 +2,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import { CARRY_ROWS, FACE_ROWS, LEASE_MS, MAX_ROWS, REGION_ROWS, RENEW_MS, TALL_ROWS, rowsFor, rowsOf } from '../hooks/region'
+import { FH, FPH, HANG_H } from '../hooks/frame'
+import { PH } from '../hooks/geometry'
 
 const BESIDE = {
   plugin: 'prompt-cat',
@@ -47,6 +49,13 @@ test('several needs at once take the most any of them asks', () => {
 test('no need asks for more than the region may take, and the cat asks again within the lease', () => {
   expect(Math.max(TALL_ROWS, CARRY_ROWS, FACE_ROWS)).toBeLessThanOrEqual(MAX_ROWS)
   expect(RENEW_MS).toBeLessThan(LEASE_MS)
+})
+
+// The drawings' heights against the rows asked for them: tuning a sprite past
+// its rows would cut it off at the region's top.
+test('the big face and the cat held up each fit in the rows asked for them', () => {
+  expect(FH * FPH).toBeLessThanOrEqual(FACE_ROWS)
+  expect(HANG_H * PH).toBeLessThanOrEqual(CARRY_ROWS)
 })
 
 test('an ask is read as whole rows within what the region may take', () => {

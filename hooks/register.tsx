@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { Register, Timer } from 'claude-code'
 
 import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
+import type { CatProps, SnowProps } from './props'
 
 const LONG_TURN_MS = 10_000
 
@@ -141,10 +142,11 @@ export const register: Register = on => {
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
     const height = await read($, rows)
     const isSnowy = await read($, snow)
-    const props = {
+    const props: CatProps = {
       busy: await read($, busy),
       done: await read($, done),
-      typing: await read($, typing),
+      // The cat only asks whether something is being changed now.
+      typing: (await read($, typing)) > 0,
       oops: await read($, oops),
       pass: await read($, pass),
       fail: await read($, fail),
@@ -163,7 +165,7 @@ export const register: Register = on => {
 
     // In winter the snow lies under the cat, a Client of its own: its flakes
     // redraw the snow alone, and the cat's drawing stays the cat's size.
-    const snowProps = { terrain: await read($, terrain), idle: await read($, idle) }
+    const snowProps: SnowProps = { terrain: await read($, terrain), idle: await read($, idle) }
     return (
       <Box width={0}>
         <Box position="absolute" anchor="above" right={0} bottom={0}>

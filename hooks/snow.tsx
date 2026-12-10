@@ -2,7 +2,9 @@ import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
 
 import { PH, PW, SNOW_EDGE, SNOW_FIELD, SNOW_TAPER, clamp, mergeRuns, round } from './geometry'
 import type { Run } from './geometry'
-import { REGION_ROWS } from './region'
+import { SNOW_DEFAULTS, propsOf } from './props'
+import { MAX_ROWS, REGION_ROWS } from './region'
+import type { SnowProps } from './props'
 
 // ---------------------------------------------------------------------------
 // Snow: a field along the prompt's edge, and flakes drifting down onto it.
@@ -21,10 +23,11 @@ const SNOW_MIN = 3
 const SNOW_MAX = 8
 // The white along its top, in sprite pixels.
 const SNOW_CREST = 1
-// Flakes fall through this many rows, the tallest the region gets. Only the
-// region's usual rows show them, so the snow does not reach higher while the
-// region grows (for the pointer over the cat, ready to pick it up).
-const SNOW_FALL = 7.5
+// Flakes fall through this many rows, from a little over the tallest the
+// region gets. Only the region's usual rows show them, so the snow does not
+// reach higher while the region grows (for the pointer over the cat, ready to
+// pick it up).
+const SNOW_FALL = MAX_ROWS + 0.5
 // Columns of the region to each flake.
 const SNOW_SPREAD = 1.7
 // The most flakes there are, however wide the region: past some 600 columns
@@ -139,18 +142,11 @@ function snowFlakes(t: number, columns: number, rows: number, seed: number): Fla
   return out
 }
 
-type SnowProps = {
-  /** The seed the field's rises and dips come from: one to a conversation. */
-  terrain: number
-  /** The cat is asleep and nobody is near: the snow may fall in steps. */
-  idle: boolean
-}
-
 /** The tick the flakes are drawn at. */
 type SnowState = { t: number }
 
 // The latest props, set on every draw; there is one snow.
-let latest: SnowProps = { terrain: 0, idle: false }
+let latest: SnowProps = SNOW_DEFAULTS
 
 function start(surface: ClientSurface<SnowState>) {
   // Ticks since the snow began.
@@ -170,10 +166,7 @@ let fieldDrawnFrom: Rect[] | null = null
 let fieldDrawn: RenderElement[] = []
 
 const snow: ClientModule<SnowProps, SnowState> = (props, surface) => {
-  latest = {
-    terrain: typeof props.terrain === 'number' ? props.terrain : 0,
-    idle: props.idle === true,
-  }
+  latest = propsOf(SNOW_DEFAULTS, props)
   if (surface.state === undefined) start(surface)
 
   const { Box } = surface.elements

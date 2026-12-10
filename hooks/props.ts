@@ -1,0 +1,48 @@
+import type { PluginState } from 'claude-code'
+
+// ---------------------------------------------------------------------------
+// What each drawing is handed: its props' types, picked from what is kept
+// (types/index.d.ts), so a change there reaches the hooks module and both
+// drawings; what each holds before the hooks module has said anything; and
+// how what it is handed is checked, each key as its default's type, or the
+// default. A key missing from a default, or from register.tsx's props, does
+// not compile.
+// ---------------------------------------------------------------------------
+
+type Kept = PluginState['prompt-cat']
+
+/**
+ * What the cat is handed: what Claude is up to, and whether it is winter.
+ * typing only says whether something is being changed now: the cat does not
+ * count, and a count going from one to two would redraw it for nothing.
+ */
+export type CatProps = Pick<Kept, 'busy' | 'done' | 'oops' | 'pass' | 'fail' | 'snow'> & { typing: boolean }
+
+/** What the snow is handed: its field's seed, and whether it may fall in steps. */
+export type SnowProps = Pick<Kept, 'terrain' | 'idle'>
+
+export const CAT_DEFAULTS: CatProps = {
+  busy: false,
+  done: 0,
+  typing: false,
+  oops: 0,
+  pass: 0,
+  fail: 0,
+  snow: false,
+}
+
+export const SNOW_DEFAULTS: SnowProps = {
+  terrain: 0,
+  idle: false,
+}
+
+/** Props as handed over, each key kept where it has its default's type. */
+export function propsOf<P extends Record<string, boolean | number>>(defaults: P, raw: unknown): P {
+  const given = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  const out = { ...defaults }
+  for (const key of Object.keys(defaults) as (keyof P & string)[]) {
+    const value = given[key]
+    if (typeof value === typeof defaults[key]) out[key] = value as P[typeof key]
+  }
+  return out
+}
