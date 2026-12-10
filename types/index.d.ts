@@ -1,5 +1,5 @@
 // The contract between the hooks module (register.tsx) and its drawings
-// (cat.tsx, snow.tsx, snowman.tsx): what is kept, and what the cat says back. The props
+// (cat.tsx, snow.tsx, snowman.tsx, rain.tsx): what is kept, and what the cat says back. The props
 // each drawing is handed are picked from what is kept, in hooks/props.ts.
 
 // busy: a main-loop turn is running. done: counts main-loop turns that
@@ -9,12 +9,16 @@
 // main-loop tool calls that change things (edits,
 // writes, commands) running now. oops: counts main-loop tool calls that
 // reported an error, tests aside. pass, fail: count main-loop test runs
-// that passed and failed. snow: it is winter (December to February), so the
-// cat sits on a snow field with snow falling (hooks/snow.tsx), a snowman
-// standing in it (hooks/snowman.tsx). terrain: the
-// seed that field's rises and dips come from, set once for the conversation;
-// 0 before then. idle: the cat last said it is asleep with nobody near, so
-// the snow falls in steps. hat: it is December, so the cat wears a Santa hat.
+// that passed and failed. snow: it snows in this conversation (hooks/weather.ts:
+// in most from December to February, and always at Christmas), so the cat
+// sits on a snow field with snow falling (hooks/snow.tsx), a snowman standing
+// in it (hooks/snowman.tsx). rain: it rains in this conversation (now and
+// then, in any month), so rain falls about the cat (hooks/rain.tsx)
+// and its running kicks up water. Never both. terrain: the conversation's
+// seed, set once for it and 0 before then: its sky is drawn from it, and the
+// snow field's rises and dips come from it. idle: the cat last said it is asleep with
+// nobody near, so the snow and the rain fall in steps. hat: it is December,
+// so the cat wears a Santa hat, whatever the sky.
 declare module 'claude-code' {
   interface PluginState {
     'prompt-cat': {
@@ -26,6 +30,7 @@ declare module 'claude-code' {
       pass: number
       fail: number
       snow: boolean
+      rain: boolean
       terrain: number
       idle: boolean
       hat: boolean

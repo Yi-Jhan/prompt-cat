@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { COLORS, SNOWMAN_H, SNOWMAN_W, TREE_BOXES, propBoxes, snowman } from '../hooks/frame'
 import { PH, PW } from '../hooks/geometry'
+import { when } from './sky'
 
 const ROWS = 3
 
@@ -13,9 +14,12 @@ const beside = (columns: number) =>
     props: { maxColumns: 0, floatRows: 20, floatColumns: columns, isWorking: false, view: {} },
   }) as const
 
-// 00:00 UTC on 10 December 2026, 28 February 2027, 1 March 2027 and 1 July 2026.
-const DECEMBER = 1796860800000
-const FEBRUARY = 1803772800000
+// Snowy conversations begun from 00:00 UTC on 10 December 2026, from an hour
+// later and from 00:00 UTC on 28 February 2027; and 00:00 UTC on 1 March 2027
+// and 1 July 2026, when it never snows.
+const DECEMBER = when('snow', 1796860800000)
+const LATER = when('snow', DECEMBER + 3_600_000)
+const FEBRUARY = when('snow', 1803772800000)
 const MARCH = 1803859200000
 const JULY = 1782864000000
 
@@ -141,7 +145,7 @@ test('a region too narrow for a cat and a snowman has no snowman', async ($, on)
 })
 
 const stands: string[] = []
-for (const now of [DECEMBER, DECEMBER + 3_600_000, DECEMBER]) {
+for (const now of [DECEMBER, LATER, DECEMBER]) {
   test(`a conversation started at ${now} has its snowman somewhere of its own`, async ($, on) => {
     mock.clock(on, { now })
     on('session.start', (_, e) => ({ cwd: e.cwd }))

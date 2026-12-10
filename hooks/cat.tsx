@@ -119,7 +119,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const ball = v.ball
   const dot = v.dot ?? null
   const fly = v.fly ?? null
-  // The ball and the dust (snow, where it runs over snow), smooth or plain:
+  // The ball and the dust (snow, where it runs over snow; water, in the rain), smooth or plain:
   // `left` and `base` are where the prop's own box is, its margin outside.
   const soft = (p: Prop, isPlain: boolean, left: number, base: number) =>
     propBoxes(p, isPlain).map(r => (
@@ -133,7 +133,8 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       />
     ))
   const rolled = ball ? ballAt(ball.spin) : null
-  const puffs = (v.dust ?? []).map(d => ({ d, p: dustAt(d.s, isSnowy) }))
+  const kicked = isSnowy ? 'A' : v.rain === true ? 'I' : 'D'
+  const puffs = (v.dust ?? []).map(d => ({ d, p: dustAt(d.s, kicked) }))
   const fixed = [
     ...(v.hearts ?? []).flatMap(h => rectsOf(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH))),
     ...(dot ? rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH)) : []),

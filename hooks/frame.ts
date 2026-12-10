@@ -68,6 +68,7 @@ export type Code =
   | 'C'
   | 'S'
   | 'A'
+  | 'I'
   | 'M'
   | 'U'
   | 'Q'
@@ -108,6 +109,9 @@ export const COLORS: Record<Code, string> = {
   // Snow: the strip the feet sink into, and what running over it kicks up.
   // The field and the flakes are the snow's own drawing (snow.tsx).
   A: SNOW_FIELD,
+  // Water: what running in the rain kicks up, the blue of the near drops
+  // (rain.tsx).
+  I: '#8fb0dc',
   // The Santa hat: red felt, and the fur of its brim and bobble.
   M: '#d6303c',
   U: '#f4f2ec',
@@ -610,6 +614,8 @@ export type View = {
   face: number
   /** Winter: the cat sits in the snow (the snow itself is snow.tsx's). */
   snow: boolean
+  /** A rainy day: its running kicks up water (the rain itself is rain.tsx's). */
+  rain: boolean
   /** December: the cat wears a Santa hat. */
   hat: boolean
 }
@@ -644,6 +650,7 @@ export const INITIAL_VIEW: View = {
   isTwitching: false,
   face: -1,
   snow: false,
+  rain: false,
   hat: false,
 }
 
@@ -1630,15 +1637,15 @@ export function ballAt(spin: number): Prop {
 }
 
 // A puff: three round lumps sitting on the ground, scaled by its life stage;
-// of dust, or of snow where the cat runs over snow. Drawn in sprite pixels,
-// its edge part filled: a puff is soft, and there may be four about at once.
+// of dust (D), of snow where the cat runs over snow (A), or of water where it
+// runs in the rain (I). Drawn in sprite pixels, its edge part filled: a puff
+// is soft, and there may be four about at once.
 const dusts = new Map<string, Prop>()
-export function dustAt(stage: number, isSnow: boolean): Prop {
-  const key = `${stage},${isSnow}`
+export function dustAt(stage: number, c: 'D' | 'A' | 'I'): Prop {
+  const key = `${stage},${c}`
   let kept = dusts.get(key)
   if (!kept) {
     const s = DUST_SIZES[stage] ?? 0
-    const c: Code = isSnow ? 'A' : 'D'
     const mid = DW / 2
     kept = prop(DW, DH, 1, 0, COLORS[c], g => {
       // Each lump's foot is under the ground, which cuts it flat: resting
@@ -1787,11 +1794,11 @@ export function rectsOf(g: Grid): Rect[] {
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
-// The snow, the props and the cat's place change nothing of the frame.
+// The snow, the rain, the props and the cat's place change nothing of the frame.
 let memoKey = ''
 let memo: Frame | null = null
 export function frameOf(v: View, isStill: boolean): Frame {
-  const key = JSON.stringify({ ...v, snow: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
+  const key = JSON.stringify({ ...v, snow: false, rain: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
   if (memo && key === memoKey) return memo
   memoKey = key
   // Frames come round again (tail, blink, walk cycle): keep the recent ones.

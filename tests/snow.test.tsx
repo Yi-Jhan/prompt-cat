@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+import { when } from './sky'
+
 const COLUMNS = 120
 const ROWS = 3
 
@@ -10,9 +12,12 @@ const BESIDE = {
   props: { maxColumns: 0, floatRows: 20, floatColumns: COLUMNS, isWorking: false, view: {} },
 } as const
 
-// 00:00 UTC on 10 December 2026, 28 February 2027, 1 March 2027 and 1 July 2026.
-const DECEMBER = 1796860800000
-const FEBRUARY = 1803772800000
+// Snowy conversations begun from 00:00 UTC on 10 December 2026, from an hour
+// later and from 00:00 UTC on 28 February 2027; and 00:00 UTC on 1 March 2027
+// and 1 July 2026, when it never snows.
+const DECEMBER = when('snow', 1796860800000)
+const LATER = when('snow', DECEMBER + 3_600_000)
+const FEBRUARY = when('snow', 1803772800000)
 const MARCH = 1803859200000
 const JULY = 1782864000000
 
@@ -180,7 +185,7 @@ const crestOf = (all: unknown) =>
   places(coloured(all, CREST).filter(b => (b.props?.bottom ?? 9) <= FIELD_ROWS && (b.props?.left ?? 0) > 20))
 
 const fields: string[] = []
-for (const now of [DECEMBER, DECEMBER + 3_600_000, DECEMBER]) {
+for (const now of [DECEMBER, LATER, DECEMBER]) {
   test(`a conversation started at ${now} has a snow field of its own`, async ($, on) => {
     mock.clock(on, { now })
     on('session.start', (_, e) => ({ cwd: e.cwd }))

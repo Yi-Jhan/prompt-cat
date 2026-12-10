@@ -1,5 +1,7 @@
-import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
+import type { ClientModule, RenderElement } from 'claude-code'
 
+import { startFall } from './fall'
+import type { Fall } from './fall'
 import { fieldDepth, hash } from './field'
 import { PH, PW, SEAM, SNOW_EDGE, SNOW_FIELD, round } from './geometry'
 import type { Run } from './geometry'
@@ -15,7 +17,6 @@ import type { SnowProps } from './props'
 // engine draws however wide the region is.
 // ---------------------------------------------------------------------------
 
-const TICK_MS = 100
 // Asleep with nobody near, the snow is redrawn once in this many ticks.
 const IDLE_EVERY = 4
 
@@ -148,32 +149,16 @@ function snowFlakes(t: number, columns: number, rows: number, seed: number): Fla
   return out
 }
 
-/** The tick the flakes are drawn at. */
-type SnowState = { t: number }
-
 // The latest props, set on every draw; there is one snow.
 let latest: SnowProps = SNOW_DEFAULTS
-
-function start(surface: ClientSurface<SnowState>) {
-  // Ticks since the snow began.
-  let now = 0
-  surface.every(TICK_MS, () => {
-    now++
-    // Asked for less motion, the field lies there and nothing falls.
-    if (surface.isMotionReduced) return
-    const t = latest.idle ? now - (now % IDLE_EVERY) : now
-    if (t !== surface.state?.t) surface.setState({ t })
-  })
-  surface.setState({ t: 0 })
-}
 
 // The field's boxes, and the rectangles they were drawn from.
 let fieldDrawnFrom: Field | null = null
 let fieldDrawn: RenderElement[] = []
 
-const snow: ClientModule<SnowProps, SnowState> = (props, surface) => {
+const snow: ClientModule<SnowProps, Fall> = (props, surface) => {
   latest = propsOf(SNOW_DEFAULTS, props)
-  if (surface.state === undefined) start(surface)
+  if (surface.state === undefined) startFall(surface, () => latest.idle, IDLE_EVERY)
 
   const { Box } = surface.elements
   const { columns } = surface
@@ -201,6 +186,7 @@ const snow: ClientModule<SnowProps, SnowState> = (props, surface) => {
     fieldDrawn = fieldNow.rects.map(r => box(r.x * pw, r.y * ph, r.w * pw, r.h * ph, r.c))
   }
 
+  // Asked for less motion, the field lies there and nothing falls.
   const flakes = surface.isMotionReduced ? [] : snowFlakes(surface.state?.t ?? 0, columns, REGION_ROWS, latest.terrain)
   const flake = (f: Flake) => box(f.x, f.y, f.size * PW, f.size * PH, f.size === 2 ? NEAR : FAR)
 

@@ -1,7 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-// 00:00 UTC on 10 December 2026: snow.
-const DECEMBER = 1796860800000
+import { when } from './sky'
+
+// A snowy conversation, begun from 00:00 UTC on 10 December 2026.
+const DECEMBER = when('snow', 1796860800000)
 
 // The engine unmounts a Client whose tree serializes past this, and the cat
 // is gone with all it was doing.

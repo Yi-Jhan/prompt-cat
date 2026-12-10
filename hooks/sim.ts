@@ -557,6 +557,7 @@ export function createCat(env: CatEnv): Cat {
       })),
       face: faceT,
       snow: env.props().snow,
+      rain: env.props().rain,
       hat: env.props().hat,
     }
     let v = poseView(base)

@@ -333,10 +333,10 @@ test('the ball is in the cat\'s pixels, its rim whole inside its canvas', () => 
   }
 })
 
-test('a puff, of dust and of snow: smooth, its edge part-opaque in its own colour; plain, the one colour', () => {
-  for (const [isSnow, colour] of [[false, COLORS.D], [true, COLORS.A]] as const) {
+test('a puff, of dust, of snow and of water: smooth, its edge part-opaque in its own colour; plain, the one colour', () => {
+  for (const [of, colour] of [['D', COLORS.D], ['A', COLORS.A], ['I', COLORS.I]] as const) {
     for (let stage = 0; stage < DUST_SIZES.length; stage++) {
-      const puff = dustAt(stage, isSnow)
+      const puff = dustAt(stage, of)
       const smooth = propBoxes(puff, false)
       const plain = propBoxes(puff, true)
       expect(amissOf(puff.picture.paints[0]!, smooth)).toEqual([])
@@ -351,11 +351,11 @@ test('a puff, of dust and of snow: smooth, its edge part-opaque in its own colou
 
 test('all that may be about a galloping cat at once, smooth, is counted: a ball and four puffs', () => {
   const ball = Math.max(...SPINS.map(spin => propBoxes(ballAt(spin), false).length))
-  const puff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, false), false).length))
+  const puff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, 'D'), false).length))
   expect(ball).toBeLessThanOrEqual(80)
   expect(puff).toBeLessThanOrEqual(16)
   // Plain, they leave the cat what they did before they were smooth, or more.
   const plainBall = Math.max(...SPINS.map(spin => propBoxes(ballAt(spin), true).length))
-  const plainPuff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, false), true).length))
+  const plainPuff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, 'D'), true).length))
   expect(plainBall + 4 * plainPuff).toBeLessThanOrEqual(80)
 })

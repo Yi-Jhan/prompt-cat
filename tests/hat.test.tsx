@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 
 import { COLORS, INITIAL_VIEW, frameOf } from '../hooks/frame'
 import type { Kind } from '../hooks/frame'
+import { when } from './sky'
 
 const COLUMNS = 120
 const ROWS = 3
@@ -44,6 +45,26 @@ for (const [name, now, isHatted] of [
     await ui.unmount()
   })
 }
+
+// The hat goes by the month and not by the sky: December has clear conversations too.
+test('in a clear conversation in December the cat wears its hat, with no snow about it', async ($, on) => {
+  const clear = when('clear', DECEMBER_1)
+  expect(clear).toBeLessThan(DECEMBER_1 + 86_400_000)
+  mock.clock(on, { now: clear })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(BESIDE)
+  await ui.resize({ columns: COLUMNS, rows: ROWS, in: 'cat' })
+  await ui.advance(300)
+  const boxes = (await ui.findAll({ type: 'Box', in: 'cat' })) as Drawn[]
+  expect(boxes.filter(b => b.props?.backgroundColor === COLORS.M).length).toBeGreaterThan(3)
+  // No field for its feet to sink into, and neither the snow nor the snowman is drawn.
+  expect(boxes.filter(b => b.props?.backgroundColor === COLORS.A).length).toBe(0)
+  for (const key of ['snow', 'snowman', 'rain']) {
+    expect(((await ui.findAll({ type: 'Box', in: key }).catch(() => [])) as Drawn[]).length).toBe(0)
+  }
+  await ui.unmount()
+})
 
 // Every pose is listed: a new one does not compile until it is here, and so
 // does not go bareheaded in December.

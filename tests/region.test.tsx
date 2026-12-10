@@ -4,6 +4,7 @@ import type { TestBody } from 'claude-code/testing'
 import { CARRY_ROWS, FACE_ROWS, LEASE_MS, MAX_ROWS, REGION_ROWS, RENEW_MS, TALL_ROWS, rowsFor, rowsOf } from '../hooks/region'
 import { FH, FPH, HANG_H } from '../hooks/frame'
 import { PH } from '../hooks/geometry'
+import { when } from './sky'
 
 const BESIDE = {
   plugin: 'prompt-cat',
@@ -12,8 +13,8 @@ const BESIDE = {
   props: { maxColumns: 0, floatRows: 20, floatColumns: 120, isWorking: false, view: {} },
 } as const
 
-// 00:00 UTC on 1 July 2026: no snow.
-const JULY = 1782864000000
+// A clear conversation, begun from 00:00 UTC on 1 July 2026: the cat alone.
+const JULY = when('clear', 1782864000000)
 
 type Node = { type?: string; props?: Record<string, unknown>; children?: unknown }
 

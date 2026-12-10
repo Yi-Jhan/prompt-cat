@@ -2,6 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 import { TEST_COMMAND, tallyOf, workOf } from '../hooks/work'
+import { when } from './sky'
 
 // ---------------------------------------------------------------------------
 // Which commands run a project's tests.
@@ -88,8 +89,8 @@ const BESIDE = {
   props: { maxColumns: 0, floatRows: 20, floatColumns: 120, isWorking: false, view: {} },
 } as const
 
-// 00:00 UTC on 1 July 2026: no snow, so the cat is the one Client.
-const JULY = 1782864000000
+// A clear conversation, begun from 00:00 UTC on 1 July 2026: the cat is the one Client.
+const JULY = when('clear', 1782864000000)
 
 type Node = { type?: string; props?: Record<string, unknown>; children?: unknown }
 
