@@ -162,6 +162,74 @@ for (const [what, props, pose] of [
   })
 }
 
+// Held, falling or getting over the fall, Claude's work goes unremarked:
+// no laptop, no startle, no spin, from the scruff to sitting down again.
+test('carried, dropped, landing and shaking off, it does not react to work', () => {
+  const c = aCat()
+  c.run(5)
+  const [x, y] = c.onCat()
+  c.pointer('down', x, y)
+  c.pointer('move', x + 1, y - 0.5)
+  c.pointer('move', x + 3, 1)
+  const seen: Pose[] = [c.cat.pose()]
+  const watch = (ticks: number) => {
+    for (const pose of c.run(ticks)) if (seen[seen.length - 1] !== pose) seen.push(pose)
+  }
+  // Carried: an edit, an error.
+  c.setProps({ typing: 1, oops: 1 })
+  watch(5)
+  c.setProps({ typing: 0 })
+  c.pointer('up', x + 3, 1)
+  c.pointer('leave', x + 3, 1)
+  // Falling, landing, shaking off: a test run failing at each.
+  let failed = 0
+  for (const handled of ['drop', 'land', 'shake'] as const) {
+    for (let i = 0; i < 60 && c.cat.pose() !== handled; i++) watch(1)
+    c.setProps({ fail: ++failed })
+    watch(1)
+  }
+  watch(20)
+  expect(seen.slice(0, 5)).toEqual(['carry', 'drop', 'land', 'shake', 'sit'])
+  expect(seen.slice(0, 5)).not.toContain('startle')
+})
+
+// Seeds picked for what their butterflies do; another tuning may pick others.
+test('a butterfly: it crouches, leaps and catches it under its paws (seed 6)', () => {
+  const c = aCat(6)
+  const kinds: string[] = []
+  let flew = false
+  for (let i = 0; i < 400; i++) {
+    c.cat.tick()
+    if (c.cat.pose() !== 'bug') continue
+    flew ||= c.view().fly !== null
+    if (kinds[kinds.length - 1] !== c.view().kind) kinds.push(c.view().kind)
+  }
+  expect(flew).toBe(true)
+  // Crouch, the leap (drawn running, off the ground), the pin.
+  expect(kinds).toContain('crouch')
+  const leap = kinds.indexOf('run')
+  expect(leap).toBeGreaterThan(kinds.indexOf('crouch'))
+  expect(kinds.indexOf('pin')).toBeGreaterThan(leap)
+})
+
+test('a butterfly that gets away every time: three leaps, then it flies off (seed 41)', () => {
+  const c = aCat(41)
+  const kinds: string[] = []
+  let wasBug = false
+  let isGone = false
+  for (let i = 0; i < 1_500 && !isGone; i++) {
+    c.cat.tick()
+    if (c.cat.pose() === 'bug') {
+      wasBug = true
+      if (kinds[kinds.length - 1] !== c.view().kind) kinds.push(c.view().kind)
+    }
+    isGone = wasBug && c.view().fly === null
+  }
+  expect(kinds.filter(k => k === 'crouch').length).toBe(3)
+  expect(kinds).not.toContain('pin')
+  expect(isGone).toBe(true)
+})
+
 test('the same seed is the same cat; another seed, another', () => {
   const trace = (seed: number) => {
     const c = aCat(seed)
