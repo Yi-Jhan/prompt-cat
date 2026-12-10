@@ -634,38 +634,20 @@ export function createCat(env: CatEnv): Cat {
     begin('walk', 0)
   }
 
+  const stretch = () => {
+    sim.facing = rand() < 0.5 ? 1 : -1
+    begin('stretch', 26)
+  }
+
   const next = () => {
-    const r = rand()
-    const canWalk = room() > 6
-    if (env.props().busy) {
-      // Walking and the yarn ball are equally likely.
-      if (r < 0.325 && canWalk) walkSomewhere()
-      else if (r < 0.65) startYarn()
-      else if (r < 0.825) begin('lick', 32)
-      else begin('bob', 24)
-      return
+    // Every action the cat can take just now is equally likely.
+    const actions: (() => void)[] = [startYarn, () => begin('lick', 32), () => begin('bob', 24)]
+    if (room() > 6) actions.push(walkSomewhere)
+    if (!env.props().busy) {
+      actions.push(stretch, () => begin('peek', 46))
+      if (!fly) actions.push(startBug)
     }
-    // Walking and the yarn ball are equally likely; the rest, a butterfly
-    // among them, share what is left.
-    if (r < 0.32 && canWalk) {
-      walkSomewhere()
-    } else if (r < 0.38) {
-      begin('lick', 32)
-    } else if (r < 0.44) {
-      begin('bob', 24)
-    } else if (r < 0.5) {
-      sim.facing = rand() < 0.5 ? 1 : -1
-      begin('stretch', 26)
-    } else if (r < 0.56) {
-      begin('peek', 46)
-    } else if (r < 0.88) {
-      startYarn()
-    } else if (r < 0.94 && !fly) {
-      startBug()
-    } else {
-      sim.facing = rand() < 0.5 ? 1 : -1
-      begin('stretch', 26)
-    }
+    actions[Math.floor(rand() * actions.length)]!()
   }
 
   const wake = () => {
