@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, Timer } from 'claude-code'
 
-import { LEASE_MS, REGION_ROWS, rowsOf } from './region'
+import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
 
 const LONG_TURN_MS = 10_000
 
@@ -15,6 +15,8 @@ const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
 const fail = atom({ plugin: 'prompt-cat', key: 'fail' } as const, 0)
 const snow = atom({ plugin: 'prompt-cat', key: 'snow' } as const, false)
 const terrain = atom({ plugin: 'prompt-cat', key: 'terrain' } as const, 0)
+// The cat is asleep with nobody near, as it last said: the snow falls in steps.
+const idle = atom({ plugin: 'prompt-cat', key: 'idle' } as const, false)
 
 // The months it snows: December to February.
 const SNOW_MONTHS = new Set([12, 1, 2])
@@ -59,6 +61,7 @@ export const register: Register = on => {
     lapse = undefined
     held = REGION_ROWS
     await inOrder(() => update($, rows, () => REGION_ROWS))
+    await update($, idle, () => false)
     await update($, typing, () => 0)
     const now = await $.clock.now()
     const isWinter = SNOW_MONTHS.has(monthOf(now))
@@ -105,11 +108,14 @@ export const register: Register = on => {
   })
 
   // The cat asks for rows: the region is held there until LEASE_MS past its
-  // last ask, each ask replacing the last one's deadline.
+  // last ask, each ask replacing the last one's deadline. The same word says
+  // whether it is idle, handed on to the snow.
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'cat') return next(e)
     const asked = rowsOf(e.data)
     if (asked === undefined) return next(e)
+    const isIdle = idleOf(e.data)
+    if (isIdle !== undefined) await update($, idle, was => (was === isIdle ? was : isIdle))
     lapse?.cancel()
     lapse =
       asked > REGION_ROWS
@@ -134,6 +140,7 @@ export const register: Register = on => {
     const promptColumns = floatColumns - 2 * maxColumns
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
     const height = await read($, rows)
+    const isSnowy = await read($, snow)
     const props = {
       busy: await read($, busy),
       done: await read($, done),
@@ -141,14 +148,33 @@ export const register: Register = on => {
       oops: await read($, oops),
       pass: await read($, pass),
       fail: await read($, fail),
-      snow: await read($, snow),
-      terrain: await read($, terrain),
+      snow: isSnowy,
+    }
+    const cat = <Client key="cat" module="./cat.tsx" width={width} height={height} props={props} />
+    if (!isSnowy) {
+      return (
+        <Box width={0}>
+          <Box position="absolute" anchor="above" right={0} bottom={0}>
+            {cat}
+          </Box>
+        </Box>
+      )
     }
 
+    // In winter the snow lies under the cat, a Client of its own: its flakes
+    // redraw the snow alone, and the cat's drawing stays the cat's size.
+    const snowProps = { terrain: await read($, terrain), idle: await read($, idle) }
     return (
       <Box width={0}>
         <Box position="absolute" anchor="above" right={0} bottom={0}>
-          <Client key="cat" module="./cat.tsx" width={width} height={height} props={props} />
+          <Box width={width} height={height}>
+            <Box position="absolute" left={0} bottom={0}>
+              <Client key="snow" module="./snow.tsx" width={width} height={height} props={snowProps} />
+            </Box>
+            <Box position="absolute" left={0} bottom={0}>
+              {cat}
+            </Box>
+          </Box>
         </Box>
       </Box>
     )

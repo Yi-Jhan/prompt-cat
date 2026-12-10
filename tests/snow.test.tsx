@@ -26,6 +26,15 @@ const FIELD_ROWS = 0.52
 
 type Drawn = { props?: { backgroundColor?: string; left?: number; bottom?: number } }
 
+// What the tests ask of a mounted drawing.
+type Mounted = {
+  advance: (ms: number) => Promise<void>
+  resize: (t: { columns: number; rows: number; in?: string }) => Promise<void>
+  setMotionReduced: (isReduced: boolean) => Promise<void>
+  findAll: (q: { type: 'Box'; in: string }) => Promise<unknown>
+  drawn: (s: { in: string }) => Promise<unknown>
+}
+
 const coloured = (all: unknown, ...colours: string[]) =>
   (all as Drawn[]).filter(b => colours.includes(b.props?.backgroundColor ?? ''))
 const flakesOf = (all: unknown) => [
@@ -34,15 +43,23 @@ const flakesOf = (all: unknown) => [
 ]
 const places = (all: Drawn[]) => JSON.stringify(all.map(b => [b.props?.left, b.props?.bottom]))
 
+// The cell holds the cat's Client, and in winter the snow's under it.
+const CLIENTS = ['cat', 'snow']
+const resizeAll = async (ui: Mounted) => {
+  for (const key of CLIENTS) await ui.resize({ columns: COLUMNS, rows: ROWS, in: key }).catch(() => undefined)
+}
+// The snow's boxes; none where the cell holds no snow.
+const snowOf = (ui: Mounted) => ui.findAll({ type: 'Box', in: 'snow' }).catch(() => [])
+
 test('in winter the cat sits on a snow field with flakes falling', async ($, on) => {
   mock.clock(on, { now: DECEMBER })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(BESIDE)
-  await ui.resize({ columns: COLUMNS, rows: ROWS })
+  await resizeAll(ui)
   await ui.advance(300)
 
-  const first = await ui.findAll({ type: 'Box', in: 'cat' })
+  const first = await snowOf(ui)
   expect(coloured(first, FIELD).length).toBeGreaterThan(5)
   const flakes = flakesOf(first)
   expect(flakes.length).toBeGreaterThan(5)
@@ -55,10 +72,12 @@ test('in winter the cat sits on a snow field with flakes falling', async ($, on)
     expect(f.props?.bottom ?? -1).toBeGreaterThanOrEqual(0)
     expect(f.props?.bottom ?? 999).toBeLessThan(ROWS)
   }
+  // The cat's feet sink into the field: a strip of it over the cat.
+  expect(coloured(await ui.findAll({ type: 'Box', in: 'cat' }), FIELD).length).toBe(1)
 
   // They fall.
   await ui.advance(1000)
-  expect(places(flakesOf(await ui.findAll({ type: 'Box', in: 'cat' })))).not.toBe(places(flakes))
+  expect(places(flakesOf(await snowOf(ui)))).not.toBe(places(flakes))
   await ui.unmount()
 })
 
@@ -67,10 +86,10 @@ test('asked for less motion, the field stays and nothing falls', async ($, on) =
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(BESIDE)
-  await ui.resize({ columns: COLUMNS, rows: ROWS })
+  await resizeAll(ui)
   await ui.setMotionReduced(true)
   await ui.advance(300)
-  const all = await ui.findAll({ type: 'Box', in: 'cat' })
+  const all = await snowOf(ui)
   expect(coloured(all, FIELD).length).toBeGreaterThan(5)
   expect(flakesOf(all).length).toBe(0)
   await ui.unmount()
@@ -86,26 +105,32 @@ for (const [name, now, isSnowy] of [
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount(BESIDE)
-    await ui.resize({ columns: COLUMNS, rows: ROWS })
+    await resizeAll(ui)
     await ui.advance(300)
-    const snow = coloured(await ui.findAll({ type: 'Box', in: 'cat' }), FIELD, NEAR)
-    if (isSnowy) expect(snow.length).toBeGreaterThan(5)
-    else expect(snow.length).toBe(0)
+    const snow = coloured(await snowOf(ui), FIELD, NEAR)
+    const sunk = coloured(await ui.findAll({ type: 'Box', in: 'cat' }), FIELD)
+    if (isSnowy) {
+      expect(snow.length).toBeGreaterThan(5)
+      expect(sunk.length).toBe(1)
+    } else {
+      expect(snow.length).toBe(0)
+      expect(sunk.length).toBe(0)
+    }
     await ui.unmount()
   })
 }
 
-// How many of `steps` ticks moved the flakes.
-const moves = async (ui: { advance: (ms: number) => Promise<void>; findAll: (q: { type: 'Box'; in: string }) => Promise<unknown> }, steps: number) => {
-  let last = places(flakesOf(await ui.findAll({ type: 'Box', in: 'cat' })))
-  let moved = 0
+// How many of `steps` ticks changed what `look` reads.
+const changes = async (ui: Mounted, steps: number, look: () => Promise<string>) => {
+  let last = await look()
+  let changed = 0
   for (let i = 0; i < steps; i++) {
     await ui.advance(100)
-    const now = places(flakesOf(await ui.findAll({ type: 'Box', in: 'cat' })))
-    if (now !== last) moved++
+    const now = await look()
+    if (now !== last) changed++
     last = now
   }
-  return moved
+  return changed
 }
 
 // The cat falls asleep after three minutes with nobody about.
@@ -114,21 +139,38 @@ test('asleep with nobody near, the snow falls in steps; a pointer near brings it
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount(BESIDE)
-  await ui.resize({ columns: COLUMNS, rows: ROWS })
+  await resizeAll(ui)
+  const flakes = async () => places(flakesOf(await snowOf(ui)))
 
   // Awake, the snow moves every tick.
   await ui.advance(300)
-  expect(await moves(ui, 20)).toBeGreaterThanOrEqual(18)
+  expect(await changes(ui, 20, flakes)).toBeGreaterThanOrEqual(18)
 
   await ui.advance(240_000)
   // Asleep: once in four ticks.
-  const asleep = await moves(ui, 20)
+  const asleep = await changes(ui, 20, flakes)
   expect(asleep).toBeGreaterThanOrEqual(4)
   expect(asleep).toBeLessThanOrEqual(6)
 
   // The pointer over the region, away from the cat's end of it.
-  await ui.pointer({ type: 'move', x: COLUMNS - 2, y: 1, fine: { x: COLUMNS - 1.5, y: 1.5 } })
-  expect(await moves(ui, 20)).toBeGreaterThanOrEqual(18)
+  await ui.pointer({ type: 'move', x: COLUMNS - 2, y: 1, fine: { x: COLUMNS - 1.5, y: 1.5 }, in: 'cat' })
+  await ui.advance(200)
+  expect(await changes(ui, 20, flakes)).toBeGreaterThanOrEqual(18)
+  await ui.unmount()
+})
+
+test('the flakes falling redraw the snow, never the cat', { timeoutMs: 60_000 }, async ($, on) => {
+  mock.clock(on, { now: DECEMBER })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(BESIDE)
+  await resizeAll(ui)
+  await ui.advance(240_000)
+  const flakes = async () => places(flakesOf(await snowOf(ui)))
+  const cat = async () => JSON.stringify(await ui.drawn({ in: 'cat' }))
+  // Asleep: the snow moves, and the cat only breathes, once in 15 ticks.
+  expect(await changes(ui, 30, flakes)).toBeGreaterThanOrEqual(6)
+  expect(await changes(ui, 30, cat)).toBeLessThanOrEqual(2)
   await ui.unmount()
 })
 
@@ -144,9 +186,9 @@ for (const now of [DECEMBER, DECEMBER + 3_600_000, DECEMBER]) {
     on('session.start', (_, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
     const ui = await $.ui.mount(BESIDE)
-    await ui.resize({ columns: COLUMNS, rows: ROWS })
+    await resizeAll(ui)
     await ui.advance(300)
-    const crest = crestOf(await ui.findAll({ type: 'Box', in: 'cat' }))
+    const crest = crestOf(await snowOf(ui))
     expect(crest.length).toBeGreaterThan(100)
     fields.push(crest)
     // Another time, another field; the same time, the same field.

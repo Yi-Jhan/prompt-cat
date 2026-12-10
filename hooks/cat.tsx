@@ -1,17 +1,13 @@
-import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
+import type { ClientModule, ClientSurface } from 'claude-code'
 
+import { CELL_ASPECT, PH, PW, SNOW_EDGE, SNOW_FIELD, SNOW_SINK, SNOW_TAPER, clamp, mergeRuns, round } from './geometry'
+import type { Run } from './geometry'
 import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
 
 // ---------------------------------------------------------------------------
-// Geometry. One sprite pixel, in monospaced cells.
+// Geometry. One sprite pixel (PW × PH, geometry.ts), in monospaced cells.
 // ---------------------------------------------------------------------------
 
-// A cell's width over its height on screen. The surface does not say, so it
-// is measured: about 0.49 in the desktop app (0.4 would be a terminal's).
-// Pixels are made square for it; if the cat looks stretched, tune this.
-const CELL_ASPECT = 0.49
-const PH = 0.064
-const PW = PH / CELL_ASPECT
 const CW = 54
 const CH = 40
 const TICK_MS = 100
@@ -51,30 +47,6 @@ const FLY_H = 5
 const STAR = 3
 const STAR_LIFE = 10
 
-// The snow field's depth in sprite pixels: its drifts lie between these.
-const SNOW_MIN = 3
-const SNOW_MAX = 8
-// How far the cat's feet sink into it.
-const SNOW_SINK = 1
-// Field pixels per sprite pixel. One: each step up is half white, which
-// smooths the slopes, and finer would make the tree too large to draw (the
-// engine unmounts a Client whose tree serializes past 100,000 characters).
-const SNOW_FINE = 1
-// The white along its top, in sprite pixels.
-const SNOW_CREST = 1
-// Flakes fall through this many rows, the tallest the region gets. Only the
-// region's usual rows show them, so the snow does not reach higher while the
-// region grows (for the pointer over the cat, ready to pick it up).
-const SNOW_FALL = 7.5
-// Columns of the region to each flake.
-const SNOW_SPREAD = 1.7
-// The region runs a little past the message box on each side, about two
-// columns, and the box's corners round off over the next one or two: the
-// field stops this many columns in, clear of the corners, and over the next
-// ones its banks slope down to nothing.
-const SNOW_EDGE = 3.5
-const SNOW_TAPER = 3
-
 type Code =
   | 'B'
   | 'L'
@@ -95,9 +67,6 @@ type Code =
   | 'C'
   | 'S'
   | 'A'
-  | 'I'
-  | 'J'
-  | 'U'
 type Grid = (Code | null)[][]
 type Point = readonly [number, number]
 
@@ -129,14 +98,9 @@ const COLORS: Record<Code, string> = {
   C: '#9ad0ff',
   // Stars from a happy spin.
   S: '#ffe066',
-  // Snow, tinted blue so it still reads on a light theme: the field, the
-  // shade in its drifts and on far flakes, and near flakes.
-  A: '#d3dfee',
-  I: '#a9bcd6',
-  // The field's top edge where a pixel is only half snow, so its slopes
-  // read smooth instead of stepped.
-  U: 'rgba(255, 255, 255, 0.55)',
-  J: '#c6d5e9',
+  // Snow: the strip the feet sink into, and what running over it kicks up.
+  // The field and the flakes are the snow's own drawing (snow.tsx).
+  A: SNOW_FIELD,
 }
 
 // ---------------------------------------------------------------------------
@@ -543,8 +507,8 @@ type View = {
   isTwitching: boolean
   /** Tick of the big face, -1 when it is not up. */
   face: number
-  /** Tick of the snowfall; -1 for the field with nothing falling; null out of season. */
-  snow: number | null
+  /** Winter: the cat sits in the snow (the snow itself is snow.tsx's). */
+  snow: boolean
 }
 
 const INITIAL_VIEW: View = {
@@ -576,7 +540,7 @@ const INITIAL_VIEW: View = {
   isSmiling: false,
   isTwitching: false,
   face: -1,
-  snow: null,
+  snow: false,
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,29 +1042,7 @@ const paintedRects = new WeakMap<Paint, PaintRect[]>()
 function paintRects(p: Paint): PaintRect[] {
   const kept = paintedRects.get(p)
   if (kept) return kept
-  const open = new Map<string, PaintRect>()
-  const out: PaintRect[] = []
-  p.forEach((row, y) => {
-    let x = 0
-    while (x < row.length) {
-      const c = row[x]
-      if (!c) {
-        x++
-        continue
-      }
-      let end = x
-      while (end + 1 < row.length && row[end + 1] === c) end++
-      const key = `${x},${end},${c}`
-      const prev = open.get(key)
-      if (prev && prev.y + prev.h === y) prev.h++
-      else {
-        const r = { x, y, w: end - x + 1, h: 1, c }
-        open.set(key, r)
-        out.push(r)
-      }
-      x = end + 1
-    }
-  })
+  const out = mergeRuns(p)
   paintedRects.set(p, out)
   return out
 }
@@ -1258,109 +1200,6 @@ function starFrame(stage: number): Grid {
   return starFrames[stage < STAR_LIFE - 3 ? 0 : 1]!
 }
 
-// ---------------------------------------------------------------------------
-// Snow: a field along the prompt's edge, and flakes drifting down onto it.
-// ---------------------------------------------------------------------------
-
-// A number in [0, 1) from two whole numbers, the same every time.
-function hash(a: number, b: number): number {
-  let n = Math.imul(a + 1, 374761393) ^ Math.imul(b + 1, 668265263)
-  n = Math.imul(n ^ (n >>> 13), 1274126177)
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296
-}
-
-// A terrain's waves: each a length (sprite pixels to a radian), a height and
-// a phase. A long swell with a shorter one riding it, and nothing shorter:
-// the field is smooth. All from the seed, so a seed is a terrain.
-type Wave = readonly [length: number, height: number, phase: number]
-let wavesSeed = -1
-let waves: readonly Wave[] = []
-function wavesOf(seed: number): readonly Wave[] {
-  if (seed === wavesSeed) return waves
-  wavesSeed = seed
-  waves = [
-    [26 + hash(seed, 1) * 16, 1.2 + hash(seed, 2) * 0.6, hash(seed, 3) * 6.28],
-    [11 + hash(seed, 4) * 7, 0.4 + hash(seed, 5) * 0.4, hash(seed, 6) * 6.28],
-  ]
-  return waves
-}
-
-// The field's depth in sprite pixels, at a sprite pixel across.
-function snowDepth(x: number, seed: number): number {
-  let depth = (SNOW_MIN + SNOW_MAX) / 2
-  for (const [length, height, phase] of wavesOf(seed)) depth += Math.sin(x / length + phase) * height
-  return clamp(depth, SNOW_MIN, SNOW_MAX)
-}
-
-// How much of the field stands at a column across a region so many columns
-// wide: none past its ends, rising on a quarter circle over the taper, all of
-// it between.
-function snowBank(column: number, columns: number): number {
-  const e = clamp(Math.min(column - SNOW_EDGE, columns - SNOW_EDGE - column) / SNOW_TAPER, 0, 1)
-  return Math.sqrt(1 - (1 - e) * (1 - e))
-}
-
-// The field's depth in sprite pixels, at a sprite pixel across a region so
-// many columns wide, its ends sloping away.
-function fieldDepth(x: number, seed: number, columns: number): number {
-  return snowDepth(x, seed) * snowBank(x * PW, columns)
-}
-
-// The field over a region so many fine pixels wide, in fine pixels: white
-// along its top. Kept, as it only changes on a resize.
-let fieldKey = ''
-let fieldRects: Rect[] = []
-function snowField(w: number, seed: number, columns: number): Rect[] {
-  const key = `${w},${seed},${columns}`
-  if (key === fieldKey) return fieldRects
-  const h = SNOW_MAX * SNOW_FINE
-  const g = grid(w, h)
-  for (let x = 0; x < w; x++) {
-    const depth = fieldDepth((x + 0.5) / SNOW_FINE, seed, columns) * SNOW_FINE
-    // Whole pixels of snow, and how much of the one above them is snow too:
-    // that one is drawn part white, by quarters.
-    let full = Math.floor(depth)
-    const part = Math.round((depth - full) * 2)
-    if (part === 2) full++
-    const top = h - full
-    for (let y = top; y < h; y++) put(g, x, y, y < top + SNOW_CREST * SNOW_FINE ? 'H' : 'A')
-    // One half-white step between levels: neighbours share it, so it stays
-    // a few long boxes rather than one per column.
-    if (part === 1 && top > 0) put(g, x, top - 1, 'U')
-  }
-  fieldKey = key
-  fieldRects = rects(g)
-  return fieldRects
-}
-
-/** A flake: left edge in columns, bottom in rows, and its side in sprite pixels. */
-type Flake = { x: number; y: number; size: 1 | 2 }
-
-// The flakes showing at a tick, over a region so many columns by rows. Each
-// falls at its own pace, swaying, from somewhere new every time round, and is
-// gone where it meets the field. Near ones are larger and faster. Worked out
-// from the tick alone, so the state carries a number, not every flake.
-function snowFlakes(t: number, columns: number, rows: number, seed: number): Flake[] {
-  const out: Flake[] = []
-  const count = Math.round(columns / SNOW_SPREAD)
-  for (let i = 0; i < count; i++) {
-    const isNear = hash(i, 0) < 0.35
-    const size = isNear ? 2 : 1
-    const speed = isNear ? 0.05 + hash(i, 1) * 0.015 : 0.028 + hash(i, 1) * 0.012
-    const fallen = hash(i, 2) * SNOW_FALL + t * speed
-    const lap = Math.floor(fallen / SNOW_FALL)
-    const py = Math.floor((SNOW_FALL - (fallen - lap * SNOW_FALL)) / PH)
-    if ((py + size) * PH > rows) continue
-    const sway = Math.sin(t * (0.05 + hash(i, 3) * 0.05) + hash(i, 4) * 6.28) * (isNear ? 0.7 : 0.45)
-    const px = Math.floor((hash(i, 5 + lap) * columns + sway) / PW)
-    // Only over the field: none falls past the message box's sides.
-    if (px * PW < SNOW_EDGE || (px + size) * PW > columns - SNOW_EDGE) continue
-    if (py < fieldDepth(px, seed, columns)) continue
-    out.push({ x: px * PW, y: py * PH, size })
-  }
-  return out
-}
-
 // A grid's rectangles, kept as long as the grid is: the big face's frames,
 // and the fixed pictures of hearts, stars, the dot, the butterfly and dust,
 // which are the same grids every time.
@@ -1386,11 +1225,11 @@ function ballRectsAt(spin: number): Rect[] {
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
-// The snow's tick moves on every time and changes nothing of the cat.
+// The snow, the props and the cat's place change nothing of the frame.
 let memoKey = ''
 let memo: Frame | null = null
 function frameOf(v: View, isStill: boolean): Frame {
-  const key = JSON.stringify({ ...v, snow: null, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
+  const key = JSON.stringify({ ...v, snow: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
   if (memo && key === memoKey) return memo
   memoKey = key
   // Frames come round again (tail, blink, walk cycle): keep the recent ones.
@@ -1420,34 +1259,10 @@ function composeFrame(v: View, isStill: boolean): Frame {
   return memo
 }
 
-type Rect = { x: number; y: number; w: number; h: number; c: Code }
+type Rect = Run<Code>
 
 function rects(g: Grid): Rect[] {
-  const open = new Map<string, Rect>()
-  const out: Rect[] = []
-  g.forEach((row, y) => {
-    let x = 0
-    while (x < row.length) {
-      const c = row[x]
-      if (!c) {
-        x++
-        continue
-      }
-      let end = x
-      while (end + 1 < row.length && row[end + 1] === c) end++
-      const key = `${x},${end},${c}`
-      const prev = open.get(key)
-      if (prev && prev.y + prev.h === y) {
-        prev.h++
-      } else {
-        const r = { x, y, w: end - x + 1, h: 1, c }
-        open.set(key, r)
-        out.push(r)
-      }
-      x = end + 1
-    }
-  })
-  return out
+  return mergeRuns(g)
 }
 
 // ---------------------------------------------------------------------------
@@ -1463,10 +1278,8 @@ type CatProps = {
   oops: number
   pass: number
   fail: number
-  /** Winter: a snow field under the cat, and snow falling. */
+  /** Winter: the cat sits in a snow field, drawn under it (snow.tsx). */
   snow: boolean
-  /** The seed the field's rises and dips come from: one to a conversation. */
-  terrain: number
 }
 
 // The latest props, set on every draw; there is one cat.
@@ -1478,7 +1291,6 @@ let latest: CatProps = {
   pass: 0,
   fail: 0,
   snow: false,
-  terrain: 0,
 }
 
 type Pose =
@@ -1723,15 +1535,11 @@ const GRUMPY_TICKS = 100
 const HEART_EVERY = 7
 const SLEEP_HEART_EVERY = 14
 const TWITCH_TICKS = 3
-// Asleep with nobody near, the snow is redrawn once in this many ticks.
-const SNOW_IDLE_EVERY = 4
 // While the cat needs a taller region it asks again this often (ticks).
 const RENEW_TICKS = RENEW_MS / TICK_MS
 const TAIL_SEQ = [0, 1, 1, 0, -1, -1]
 const BOB = [0, 1, 1, 0, 0, -1, -1, 0]
 
-const round = (n: number) => Math.round(n * 1000) / 1000
-const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
 const clampUnit = (n: number) => clamp(n, -1, 1)
 
 function start(surface: ClientSurface<View>) {
@@ -1787,9 +1595,11 @@ function start(surface: ClientSurface<View>) {
   let wasNear = false
   /** Hearts: centre column, bottom in rows, ticks lived, wobble phase. */
   let hearts: { x: number; y: number; age: number; phase: number }[] = []
-  // The rows last asked of the region, and the tick they were asked at.
+  // The rows last asked of the region, the tick they were asked at, and
+  // whether the cat was last said to be idle.
   let askedRows = REGION_ROWS
   let askedAt = 0
+  let saidIdle = false
 
   // A press on empty space, until it is let go (a ball) or dragged (a dot).
   let press: { x: number; y: number } | null = null
@@ -2039,14 +1849,6 @@ function start(surface: ClientSurface<View>) {
     return { x: round(f.x - (FLY_W * PW) / 2), y: round(y - (FLY_H * PH) / 2), isOpen }
   }
 
-  // The tick the snow is drawn at. Asleep with nobody near, the snow is the
-  // one thing moving, and every tick of it redraws the whole region: then it
-  // is shown only every few ticks, the flakes where they would be anyway.
-  const snowTick = () => {
-    const isIdle = sim.pose === 'sleep' && pointerX === null
-    return isIdle ? now - (now % SNOW_IDLE_EVERY) : now
-  }
-
   const view = (): View => {
     const busy = latest.busy
     const y = yarnState
@@ -2084,8 +1886,7 @@ function start(surface: ClientSurface<View>) {
         s: st.age,
       })),
       face: faceT,
-      // Asked for less motion, the field lies there and nothing falls.
-      snow: latest.snow ? (surface.isMotionReduced ? -1 : snowTick()) : null,
+      snow: latest.snow,
     }
     let v = poseView(base)
     // Fed up: the tail lashes side to side.
@@ -2305,7 +2106,7 @@ function start(surface: ClientSurface<View>) {
     fly = null
     hunt = null
     faceT = 0
-    askRoom()
+    tellRegion()
   }
 
   // A heart rises from the top of the head, wherever the head is.
@@ -2343,16 +2144,24 @@ function start(surface: ClientSurface<View>) {
     })
   }
 
-  // Asks the region for the rows the cat needs: once as the need changes,
-  // and again now and then while it is more than the region's own. The
-  // region goes back down on its own if the word stops.
-  const askRoom = () => {
+  // Asleep with nobody near: nothing of the cat moves but its breath, and
+  // the snow may fall in steps.
+  const isIdle = () => sim.pose === 'sleep' && pointerX === null
+
+  // Tells the hooks module what it keeps for the cat, in one word (a second
+  // post in the same frame would replace the first): the rows the region
+  // needs, and whether the cat is idle. Once as either changes, and again
+  // now and then while the region needs more than its own rows: it goes
+  // back down on its own if the word stops.
+  const tellRegion = () => {
     const rows = neededRows()
+    const idle = isIdle()
     const isDue = rows > REGION_ROWS && now - askedAt >= RENEW_TICKS
-    if (rows === askedRows && !isDue) return
+    if (rows === askedRows && idle === saidIdle && !isDue) return
     askedRows = rows
+    saidIdle = idle
     askedAt = now
-    surface.post(ask(rows))
+    surface.post(ask(rows, idle))
   }
 
   // Held by the scruff: the scruff at the hand, the feet no lower than the
@@ -2388,7 +2197,7 @@ function start(surface: ClientSurface<View>) {
     begin('carry', 0)
     carry = { x: px, h: 0, lastX: px, a: 0, va: 0, ta: 0, tva: 0 }
     moveCarried(px, py)
-    askRoom()
+    tellRegion()
   }
 
   // Put down where it is: a little stay before it wanders off again.
@@ -2944,7 +2753,7 @@ function start(surface: ClientSurface<View>) {
     if (faceT >= 0) {
       if (++faceT >= FACE_TICKS) faceT = -1
       syncWork()
-      askRoom()
+      tellRegion()
       return push()
     }
     if (surface.isMotionReduced) {
@@ -2959,7 +2768,7 @@ function start(surface: ClientSurface<View>) {
       fly = null
       hunt = null
       syncWork()
-      askRoom()
+      tellRegion()
       return push()
     }
     sim.clock++
@@ -3001,7 +2810,7 @@ function start(surface: ClientSurface<View>) {
       if (petHold > 0 && sim.clock % SLEEP_HEART_EVERY === 0) addHeart()
       // Now and then a butterfly comes to rest on its head.
       if (!fly && !busy && rand() < SLEEP_FLY_CHANCE) startPerch()
-      askRoom()
+      tellRegion()
       return push()
     }
     wasNear = false
@@ -3073,7 +2882,7 @@ function start(surface: ClientSurface<View>) {
       default:
         if (sim.t >= sim.dur) settle()
     }
-    askRoom()
+    tellRegion()
     push()
   }
 
@@ -3132,7 +2941,7 @@ function start(surface: ClientSurface<View>) {
       readyT = 0
       endLaser()
       dropCarry()
-      askRoom()
+      tellRegion()
       return
     }
     const px = e.fine?.x ?? e.x + 0.5
@@ -3141,7 +2950,7 @@ function start(surface: ClientSurface<View>) {
     // Over the cat, the region gets ready to carry it.
     if (!carry && faceT < 0 && (e.type === 'move' || e.type === 'enter') && isOnCat(px, py)) {
       readyT = READY_TICKS
-      askRoom()
+      tellRegion()
     }
     if (e.type === 'down') onDown(px, py)
     if (e.type === 'move' && carry) {
@@ -3191,10 +3000,6 @@ function start(surface: ClientSurface<View>) {
 // Drawing.
 // ---------------------------------------------------------------------------
 
-// The snow field's boxes, and the rectangles they were drawn from.
-let fieldDrawnFrom: Rect[] | null = null
-let fieldDrawn: RenderElement[] | null = null
-
 const cat: ClientModule<CatProps, View> = (props, surface) => {
   latest = {
     busy: props.busy === true,
@@ -3204,7 +3009,6 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     pass: typeof props.pass === 'number' ? props.pass : 0,
     fail: typeof props.fail === 'number' ? props.fail : 0,
     snow: props.snow === true,
-    terrain: typeof props.terrain === 'number' ? props.terrain : 0,
   }
   if (surface.state === undefined) start(surface)
 
@@ -3227,20 +3031,10 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     />
   )
 
-  // Snow, back to front: the field, far flakes, the cat, a strip of the field
-  // its feet sink into, and near flakes over everything.
-  const snow = v.snow ?? null
-  const isSnowy = snow !== null && surface.columns > 0
-  // The field's pixels, stretched a hair so they end at the region's edge.
-  const fieldW = Math.floor((surface.columns / PW) * SNOW_FINE)
-  const fieldRows = isSnowy ? snowField(fieldW, latest.terrain, surface.columns) : null
-  // Its boxes too, as they only change with the field.
-  if (fieldRows !== fieldDrawnFrom) {
-    fieldDrawnFrom = fieldRows
-    fieldDrawn = fieldRows?.map(r => cell(r, 0, 0, SNOW_MAX * SNOW_FINE, surface.columns / fieldW, PH / SNOW_FINE)) ?? null
-  }
-  const field = fieldDrawn
-  // Not out to the field's ends, where it is thinner than this.
+  // The snow field and the flakes lie under the cat, in a Client of their
+  // own (snow.tsx); over the cat goes only the strip of the field its feet
+  // sink into, not out to the field's ends, where it is thinner than this.
+  const isSnowy = v.snow === true && surface.columns > 0
   const sunkIn = SNOW_EDGE + SNOW_TAPER * 0.1
   const sunk = isSnowy ? (
     <Box
@@ -3252,32 +3046,13 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       backgroundColor={COLORS.A}
     />
   ) : null
-  const flakes =
-    isSnowy && snow !== null && snow >= 0
-      ? snowFlakes(snow, surface.columns, REGION_ROWS, latest.terrain)
-      : []
-  const flake = (f: Flake) => (
-    <Box
-      position="absolute"
-      left={round(f.x)}
-      bottom={round(f.y)}
-      width={round(f.size * PW + 0.02)}
-      height={round(f.size * PH + 0.02)}
-      backgroundColor={COLORS[f.size === 2 ? 'J' : 'I']}
-    />
-  )
-  const far = flakes.filter(f => f.size === 1).map(flake)
-  const near = flakes.filter(f => f.size === 2).map(flake)
 
   if (isFace) {
     const left = clamp(v.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
     return (
       <Box width="100%" height="100%">
-        {field}
-        {far}
         {rectsOf(g).map(r => cell(r, left, 0, FH, FPW, FPH))}
         {sunk}
-        {near}
       </Box>
     )
   }
@@ -3289,8 +3064,6 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const puff = isSnowy ? 'A' : 'D'
   return (
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
-      {field}
-      {far}
       {(v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
       {paint
         ? paintRects(paint).map(r => (
@@ -3310,9 +3083,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       {dot && rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH))}
       {fly && rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH))}
       {(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH)))}
-      {near}
     </Box>
   )
 }
-
 export default cat

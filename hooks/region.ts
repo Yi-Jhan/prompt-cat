@@ -7,6 +7,11 @@ import type { CatMessage } from '../types'
 // still needs them. The hooks module (register.tsx) holds the region at that
 // height until the word stops, then lets it back down. Both read their
 // numbers and the shape of that word here, and nothing else is shared.
+//
+// The same word says whether the cat is idle: asleep with nobody near. The
+// hooks module hands that on to the snow (snow.tsx), which then falls in
+// steps. One word for both, as a second post in the same frame would replace
+// the first.
 // ---------------------------------------------------------------------------
 
 // The region with nothing asking for more.
@@ -41,7 +46,7 @@ export const rowsFor = (needs: RegionNeeds): number =>
   )
 
 /** The cat's word, as it is posted. */
-export const ask = (rows: number): CatMessage => ({ rows })
+export const ask = (rows: number, idle: boolean): CatMessage => ({ rows, idle })
 
 /**
  * The rows a posted message asks for, whole and within what the region may
@@ -52,4 +57,11 @@ export const rowsOf = (data: unknown): number | undefined => {
   const { rows } = data as { rows?: unknown }
   if (typeof rows !== 'number' || !Number.isFinite(rows)) return undefined
   return Math.max(REGION_ROWS, Math.min(MAX_ROWS, Math.round(rows)))
+}
+
+/** Whether a posted message says the cat is idle, or undefined where it does not say. */
+export const idleOf = (data: unknown): boolean | undefined => {
+  if (typeof data !== 'object' || data === null) return undefined
+  const { idle } = data as { idle?: unknown }
+  return typeof idle === 'boolean' ? idle : undefined
 }
