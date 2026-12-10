@@ -2,10 +2,8 @@ import type { ClientModule, ClientSurface } from 'claude-code'
 
 import { PH, PW, SEAM, SNOW_EDGE, SNOW_SINK, SNOW_TAPER, clamp, round } from './geometry'
 import {
-  BALL,
   CATCHER,
   COLORS,
-  DH,
   DOT,
   FLY_H,
   FPH,
@@ -17,17 +15,18 @@ import {
   STAR,
   TICK_MS,
   TREE_BOXES,
-  ballRectsAt,
+  ballAt,
   boxesWithin,
   dotFrame,
-  dustFrame,
+  dustAt,
   flyFrame,
   frameOf,
   heartFrame,
+  propBoxes,
   rectsOf,
   starFrame,
 } from './frame'
-import type { Code, Rect, View } from './frame'
+import type { Prop, Rect, View } from './frame'
 import { CAT_DEFAULTS, propsOf } from './props'
 import type { CatProps } from './props'
 import { MID, createCat } from './sim'
@@ -66,14 +65,14 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   // the region grows or shrinks: placed from the top, a frame drawn with the
   // old height showed the cat rows off for a moment, a ghost above it.
   // base: where the grid's bottom is, rows above the edge; n: the grid's rows.
-  const cell = (r: Rect, left: number, base: number, n: number, pw: number, ph: number, c: Code = r.c) => (
+  const cell = (r: Rect, left: number, base: number, n: number, pw: number, ph: number) => (
     <Box
       position="absolute"
       left={round(left + r.x * pw)}
       bottom={round(base + (n - r.y - r.h) * ph)}
       width={round(r.w * pw + SEAM)}
       height={round(r.h * ph + SEAM)}
-      backgroundColor={COLORS[c]}
+      backgroundColor={COLORS[r.c]}
     />
   )
 
@@ -120,19 +119,37 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const ball = v.ball
   const dot = v.dot ?? null
   const fly = v.fly ?? null
-  // Running over snow kicks up snow.
-  const puff = isSnowy ? 'A' : 'D'
-  // What is about the cat, under it and over it: the cat is drawn with the
-  // boxes these leave it.
-  const under = (v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))
-  const over = [
-    ...(ball ? ballRectsAt(ball.spin).map(r => cell(r, ball.x, ball.y, BALL, PW, PH)) : []),
+  // The ball and the dust (snow, where it runs over snow), smooth or plain:
+  // `left` and `base` are where the prop's own box is, its margin outside.
+  const soft = (p: Prop, isPlain: boolean, left: number, base: number) =>
+    propBoxes(p, isPlain).map(r => (
+      <Box
+        position="absolute"
+        left={round(left + (r.x / p.res - p.margin) * PW)}
+        bottom={round(base + ((p.rows - r.y - r.h) / p.res - p.margin) * PH)}
+        width={round((r.w / p.res) * PW + SEAM)}
+        height={round((r.h / p.res) * PH + SEAM)}
+        backgroundColor={r.c}
+      />
+    ))
+  const rolled = ball ? ballAt(ball.spin) : null
+  const puffs = (v.dust ?? []).map(d => ({ d, p: dustAt(d.s, isSnowy) }))
+  const fixed = [
     ...(v.hearts ?? []).flatMap(h => rectsOf(heartFrame(h.s)).map(r => cell(r, h.x, h.y, HH, PW, PH))),
     ...(dot ? rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH)) : []),
     ...(fly ? rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH)) : []),
     ...(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH))),
   ]
-  const room = TREE_BOXES - under.length - over.length - 1
+  // The cat comes first. The ball and the dust are smooth where the cat is
+  // still drawn at its best beside them; where it would not be they are plain,
+  // and the cat is drawn with the boxes all that is about it leaves.
+  const count = (isPlain: boolean) =>
+    (rolled ? propBoxes(rolled, isPlain).length : 0) + puffs.reduce((n, { p }) => n + propBoxes(p, isPlain).length, 0)
+  const most = TREE_BOXES - fixed.length - 1
+  const isPlain = boxesWithin(frame, Infinity).length > most - count(false)
+  const room = most - count(isPlain)
+  const under = puffs.flatMap(({ d, p }) => soft(p, isPlain, d.x, d.y))
+  const over = [...(rolled && ball ? soft(rolled, isPlain, ball.x, ball.y) : []), ...fixed]
   return (
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
       {under}

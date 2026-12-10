@@ -1186,9 +1186,9 @@ function outlineOf(p: Paint, rim: string): PaintRect[] {
 // boxes may run over the solid colours still to come, which cover them again
 // (coverOf): the rim is boxes from side to side, the black ones over them,
 // not a box for each piece the eyes leave. Part-filled pixels of any other colour go
-// last, as only the theme may show through them.
-function boxesOf(p: Paint): PaintRect[] {
-  const rim = COLORS.o
+// last, as only the theme may show through them. `rim`: the colour the
+// picture's outline is, the cat's light rim unless it is said.
+function boxesOf(p: Paint, rim: string = COLORS.o): PaintRect[] {
   const spread = new Map<string, [number, number, number, number]>()
   p.forEach((row, y) =>
     row.forEach((c, x) => {
@@ -1454,31 +1454,86 @@ function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
   return { g: out.g, picture, eye: [FACE_CX, cy], isFace: true, res: 1, dx: 0, h: FH }
 }
 
-function ballFrame(spin: number): Grid {
-  const g = canvas(BALL, BALL, 1)
-  ellipse(g, 4.5, 4.5, 3.9, 3.9, 'B')
-  for (const k of [0, 1.2]) {
-    const dx = Math.cos(spin + k) * 3
-    const dy = Math.sin(spin + k) * 3
-    path(g, [[4.5 - dx, 4.5 - dy], [4.5 + dx, 4.5 + dy]], 0.5, 'L', 'B')
-  }
-  rim(g)
-  return g
+// ---------------------------------------------------------------------------
+// The ball and the dust: round things, drawn smooth as the cat is, SS times
+// finer than their pixels and brought down to them, their edges blended.
+// ---------------------------------------------------------------------------
+
+/**
+ * A round prop's picture, smooth and plain, in pixels `res` to a sprite
+ * pixel, on a canvas `rows` of them tall with a margin of `margin` sprite
+ * pixels round the prop's own box, for what reaches past it (the ball's rim).
+ * `edge`: the colour its outline is.
+ */
+export type Prop = { picture: Picture; edge: string; res: number; margin: number; rows: number }
+
+function prop(w: number, h: number, res: number, margin: number, edge: string, draw: (g: Canvas) => void): Prop {
+  const k = res * SS
+  const W = w + 2 * margin
+  const H = h + 2 * margin
+  const g = canvas(W * k, H * k, k, margin, margin)
+  draw(g)
+  const out = downsample(g, W * res, H * res)
+  // Plain: the pixels more than half filled, whole, in the colour most of
+  // each is. No part-opaque edge, which is most of a small thing's boxes.
+  const hard = out.g.map(row => row.map(c => (c ? COLORS[c] : null)))
+  return { picture: { paints: [out.paint, hard], boxes: [] }, edge, res, margin, rows: H * res }
 }
 
-// A puff: three round lumps sitting on the ground, scaled by its life stage.
-const dustFrames = new Map<number, Grid>()
-export function dustFrame(stage: number): Grid {
-  const cached = dustFrames.get(stage)
-  if (cached) return cached
-  const s = DUST_SIZES[stage] ?? 0
-  const g = canvas(DW, DH, 1)
-  const mid = DW / 2
-  ellipse(g, mid - 3.6 * s, DH - 2.4 * s, 2.5 * s, 2.3 * s, 'D')
-  ellipse(g, mid + 3.4 * s, DH - 2.2 * s, 2.3 * s, 2.1 * s, 'D')
-  ellipse(g, mid, DH - 3.4 * s, 3.1 * s, 2.9 * s, 'D')
-  dustFrames.set(stage, g)
-  return g
+/**
+ * A prop's boxes: with its edges blended, or plain, hard-edged, each pixel
+ * the colour most of it is or nothing, which takes a third of the boxes.
+ */
+export function propBoxes(p: Prop, isPlain: boolean): PaintRect[] {
+  const i = isPlain ? 1 : 0
+  return (p.picture.boxes[i] ??= boxesOf(p.picture.paints[i]!, p.edge))
+}
+
+// The ball is drawn in the cat's own pixels, with the cat's rim. Its box is
+// an odd number of sprite pixels: half a pixel more margin than the rim
+// needs makes its canvas a whole number of the cat's pixels.
+const BALL_MARGIN = 1.5
+
+// The ball at its last spin: it is drawn afresh only as it turns.
+let ballSpin = Number.NaN
+let ball: Prop | null = null
+export function ballAt(spin: number): Prop {
+  if (ball && spin === ballSpin) return ball
+  ballSpin = spin
+  ball = prop(BALL, BALL, RES, BALL_MARGIN, COLORS.o, g => {
+    ellipse(g, 4.5, 4.5, 3.9, 3.9, 'B')
+    for (const k of [0, 1.2]) {
+      const dx = Math.cos(spin + k) * 3
+      const dy = Math.sin(spin + k) * 3
+      path(g, [[4.5 - dx, 4.5 - dy], [4.5 + dx, 4.5 + dy]], 0.5, 'L', 'B')
+    }
+    rim(g, Math.round(RES) * SS)
+  })
+  return ball
+}
+
+// A puff: three round lumps sitting on the ground, scaled by its life stage;
+// of dust, or of snow where the cat runs over snow. Drawn in sprite pixels,
+// its edge part filled: a puff is soft, and there may be four about at once.
+const dusts = new Map<string, Prop>()
+export function dustAt(stage: number, isSnow: boolean): Prop {
+  const key = `${stage},${isSnow}`
+  let kept = dusts.get(key)
+  if (!kept) {
+    const s = DUST_SIZES[stage] ?? 0
+    const c: Code = isSnow ? 'A' : 'D'
+    const mid = DW / 2
+    kept = prop(DW, DH, 1, 0, COLORS[c], g => {
+      // Each lump's foot is under the ground, which cuts it flat: resting
+      // on it by a point, its bottom row was part filled from end to end, a
+      // pale line under the puff.
+      ellipse(g, mid - 3.6 * s, DH - 1.7 * s, 2.5 * s, 2.3 * s, c)
+      ellipse(g, mid + 3.4 * s, DH - 1.5 * s, 2.3 * s, 2.1 * s, c)
+      ellipse(g, mid, DH - 2.7 * s, 3.1 * s, 2.9 * s, c)
+    })
+    dusts.set(key, kept)
+  }
+  return kept
 }
 
 // Hearts are drawn from fixed patterns, each anchored bottom-centre in the
@@ -1522,9 +1577,9 @@ export function starFrame(stage: number): Grid {
   return starFrames[stage < STAR_LIFE - 3 ? 0 : 1]!
 }
 
-// A grid's rectangles, kept as long as the grid is: the big face's frames,
-// and the fixed pictures of hearts, stars, the dot, the butterfly and dust,
-// which are the same grids every time.
+// A grid's rectangles, kept as long as the grid is: the fixed pictures of
+// hearts, stars, the dot and the butterfly, which are the same grids every
+// time.
 const gridRects = new WeakMap<Grid, Rect[]>()
 export function rectsOf(g: Grid): Rect[] {
   let kept = gridRects.get(g)
@@ -1533,17 +1588,6 @@ export function rectsOf(g: Grid): Rect[] {
     gridRects.set(g, kept)
   }
   return kept
-}
-
-// The ball's rectangles at its last spin: it is drawn afresh only as it turns.
-let ballSpin = Number.NaN
-let ballRects: Rect[] = []
-export function ballRectsAt(spin: number): Rect[] {
-  if (spin !== ballSpin) {
-    ballSpin = spin
-    ballRects = mergeRuns(ballFrame(spin))
-  }
-  return ballRects
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.

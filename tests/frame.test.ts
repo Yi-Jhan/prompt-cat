@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { COLORS, INITIAL_VIEW, TREE_BOXES, boxesWithin, frameOf } from '../hooks/frame'
+import { COLORS, DUST_SIZES, INITIAL_VIEW, TREE_BOXES, ballAt, boxesWithin, dustAt, frameOf, propBoxes } from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
 
 // What holds of every pose whatever its shapes are tuned to, so a sprite can
@@ -57,10 +57,11 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
 // ---------------------------------------------------------------------------
 
 // The engine's bound on a Client's tree, and the most one box takes of it:
-// its place and size to a thousandth of a cell, its colour with its opacity.
+// its place and size to a thousandth of a cell (below the region's edge, as
+// the rim of a ball on the ground is), its colour with its opacity.
 const TREE_LIMIT = 100_000
 const WIDEST_BOX =
-  '{"type":"Box","props":{"position":"absolute","left":599.999,"bottom":6.999,"width":0.999,"height":0.999,"backgroundColor":"#8d909cbf"}},'
+  '{"type":"Box","props":{"position":"absolute","left":599.999,"bottom":-0.999,"width":0.999,"height":0.999,"backgroundColor":"#8d909cbf"}},'
 // The Box that holds them all.
 const HOLDER =
   '{"type":"Box","props":{"width":"100%","height":"100%","backgroundColor":"rgba(0, 0, 0, 0.01)"},"children":[]}'
@@ -189,10 +190,14 @@ function painted(boxes: { x: number; y: number; w: number; h: number; c: string 
 // The pixels where the boxes of a frame's picture, at one quality, differ
 // from it.
 function amiss(f: ReturnType<typeof frameOf>, quality: number): string[] {
-  const paint = f.picture.paints[quality]!
   // Room for the best, for the next one down only, and for none: the three qualities.
   const best = boxesWithin(f, TREE_BOXES * 9)
   const boxes = quality === 0 ? best : quality === 1 ? boxesWithin(f, best.length - 1) : boxesWithin(f, 0)
+  return amissOf(f.picture.paints[quality]!, boxes)
+}
+
+// The pixels where boxes differ from the picture they are of.
+function amissOf(paint: (string | null)[][], boxes: { x: number; y: number; w: number; h: number; c: string }[]): string[] {
   const h = paint.length
   const w = paint[0]?.length ?? 0
   const { solid, through, tint } = painted(boxes, w, h)
@@ -230,4 +235,70 @@ test('the big face and a startled cat: their boxes are their pictures too', () =
     const f = frameOf({ ...INITIAL_VIEW, ...view }, false)
     for (const quality of [0, 1, 2]) expect(amiss(f, quality)).toEqual([])
   }
+})
+
+// ---------------------------------------------------------------------------
+// The ball and the dust: round, so smooth as the cat is, and plain beside a
+// cat that would not be drawn at its best otherwise.
+// ---------------------------------------------------------------------------
+
+const SPINS = Array.from({ length: 63 }, (_, i) => i / 10)
+const isPart = (c: string) => c.length === 9
+
+test('the ball: smooth, its rim part-opaque and its yarn blended; plain, its three colours only', () => {
+  for (const spin of SPINS) {
+    const ball = ballAt(spin)
+    const smooth = propBoxes(ball, false)
+    const plain = propBoxes(ball, true)
+    expect(amissOf(ball.picture.paints[0]!, smooth)).toEqual([])
+    expect(amissOf(ball.picture.paints[1]!, plain)).toEqual([])
+    // The rim is the cat's: part-opaque boxes of its colour, under the rest.
+    expect(smooth.some(r => isPart(r.c) && r.c.startsWith(COLORS.o))).toBe(true)
+    expect(isPart(smooth[0]!.c)).toBe(true)
+    expect(new Set(plain.map(r => r.c))).toEqual(new Set([COLORS.B, COLORS.L]))
+    expect(plain.length).toBeLessThan(smooth.length)
+  }
+})
+
+test('the ball is in the cat\'s pixels, its rim whole inside its canvas', () => {
+  for (const spin of SPINS) {
+    const ball = ballAt(spin)
+    const paint = ball.picture.paints[0]!
+    expect(ball.res).toBe(1.5)
+    expect(paint.length).toBe(ball.rows)
+    expect(Number.isInteger(ball.rows)).toBe(true)
+    // Nothing on the canvas' outermost pixels: the rim is not cut off.
+    const w = paint[0]!.length
+    for (let i = 0; i < w; i++) {
+      expect([paint[0]![i], paint[ball.rows - 1]![i]]).toEqual([null, null])
+    }
+    for (const row of paint) expect([row[0], row[w - 1]]).toEqual([null, null])
+  }
+})
+
+test('a puff, of dust and of snow: smooth, its edge part-opaque in its own colour; plain, the one colour', () => {
+  for (const [isSnow, colour] of [[false, COLORS.D], [true, COLORS.A]] as const) {
+    for (let stage = 0; stage < DUST_SIZES.length; stage++) {
+      const puff = dustAt(stage, isSnow)
+      const smooth = propBoxes(puff, false)
+      const plain = propBoxes(puff, true)
+      expect(amissOf(puff.picture.paints[0]!, smooth)).toEqual([])
+      expect(amissOf(puff.picture.paints[1]!, plain)).toEqual([])
+      for (const r of smooth) expect(r.c.startsWith(colour)).toBe(true)
+      for (const r of plain) expect(r.c).toBe(colour)
+      expect(smooth.some(r => isPart(r.c))).toBe(true)
+      expect(plain.length).toBeLessThanOrEqual(smooth.length)
+    }
+  }
+})
+
+test('all that may be about a galloping cat at once, smooth, is counted: a ball and four puffs', () => {
+  const ball = Math.max(...SPINS.map(spin => propBoxes(ballAt(spin), false).length))
+  const puff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, false), false).length))
+  expect(ball).toBeLessThanOrEqual(80)
+  expect(puff).toBeLessThanOrEqual(16)
+  // Plain, they leave the cat what they did before they were smooth, or more.
+  const plainBall = Math.max(...SPINS.map(spin => propBoxes(ballAt(spin), true).length))
+  const plainPuff = Math.max(...DUST_SIZES.map((_, stage) => propBoxes(dustAt(stage, false), true).length))
+  expect(plainBall + 4 * plainPuff).toBeLessThanOrEqual(80)
 })
