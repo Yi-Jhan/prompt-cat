@@ -17,7 +17,8 @@
 // winter sky, so it has settled thinner and none falls: no more gathers and
 // the prints stay; never without snow. rain: it rains in this conversation (now and
 // then, in any month), so rain falls about the cat (hooks/rain.tsx)
-// and its running kicks up water. Never both. terrain: the conversation's
+// and its running kicks up water; the cat gets wet, drips, and shakes itself
+// dry. Never both. terrain: the conversation's
 // seed, set once for it and 0 before then: its sky is drawn from it, and the
 // snow field's rises and dips come from it. idle: the cat last said it is asleep with
 // nobody near, so the snow and the rain fall in steps. hat: it is December,

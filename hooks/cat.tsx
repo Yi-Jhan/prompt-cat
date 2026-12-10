@@ -166,7 +166,8 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     ...(dot ? rectsOf(dotFrame(dot.glow)).map(r => cell(r, dot.x, dot.y, DOT, PW, PH)) : []),
     ...(fly ? rectsOf(flyFrame(fly.isOpen)).map(r => cell(r, fly.x, fly.y, FLY_H, PW, PH)) : []),
     ...(v.stars ?? []).flatMap(st => rectsOf(starFrame(st.s)).map(r => cell(r, st.x, st.y, STAR, PW, PH))),
-    // Snow off its head, falling: a box a clump, the field's colour.
+    // Snow off its head, falling: a box a clump, the field's colour. In the
+    // rain, the drops off a wet cat, the rain's colour.
     ...(v.clumps ?? []).map(c => (
       <Box
         position="absolute"
@@ -174,7 +175,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
         bottom={round(c.y)}
         width={round(c.size * PW + SEAM)}
         height={round(c.size * PH + SEAM)}
-        backgroundColor={COLORS.A}
+        backgroundColor={isSnowy ? COLORS.A : COLORS.I}
       />
     )),
   ]

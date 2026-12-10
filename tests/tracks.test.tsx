@@ -6,7 +6,8 @@ import { MAX_PRINTS, PRINT_EDGE } from '../hooks/sim'
 import { when } from './sky'
 
 // What the cat leaves in the snow and what the snow leaves on the cat, as the
-// cat's own Client draws them: its paw prints, and the snow on its head.
+// cat's own Client draws them: its paw prints, and the snow on its head. And
+// what the rain leaves on it: the drops that fall from a wet cat.
 
 const COLUMNS = 160
 const ROWS = 3
@@ -26,6 +27,7 @@ const JANUARY = 1799539200000
 const SNOWING = when('snow', JANUARY)
 const THAW = when('clear', JANUARY)
 const JULY = when('clear', 1782864000000)
+const JULY_RAIN = when('rain', 1782864000000)
 
 // The engine unmounts a Client whose tree serializes past this.
 const TREE_LIMIT = 100_000
@@ -38,7 +40,7 @@ type Mounted = {
 }
 
 const resizeAll = async (ui: Mounted) => {
-  for (const key of ['cat', 'snow', 'snowman']) await ui.resize({ columns: COLUMNS, rows: ROWS, in: key }).catch(() => undefined)
+  for (const key of ['cat', 'snow', 'snowman', 'rain']) await ui.resize({ columns: COLUMNS, rows: ROWS, in: key }).catch(() => undefined)
 }
 const catOf = async (ui: Mounted) => (await ui.findAll({ type: 'Box', in: 'cat' })) as Drawn[]
 const SHADES: readonly string[] = PRINT_SHADES
@@ -120,6 +122,37 @@ for (const [name, now, gathers] of [
     } else {
       expect(white.length).toBe(0)
     }
+    await ui.unmount()
+  })
+}
+
+for (const [name, now, drips] of [
+  ['in the rain', JULY_RAIN, true],
+  ['under a clear sky', JULY, false],
+] as const) {
+  test(`left alone ${name} for a minute, drops fall from the cat's head, the rain's colour: ${drips}`, { timeoutMs: 120_000 }, async ($, on) => {
+    mock.clock(on, { now })
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    const ui = await $.ui.mount(BESIDE)
+    await resizeAll(ui)
+    let seen = 0
+    let mostBoxes = 0
+    for (let i = 0; i < 600; i++) {
+      await ui.advance(100)
+      const boxes = await catOf(ui)
+      mostBoxes = Math.max(mostBoxes, boxes.length)
+      // Off its head: well over the ground, where what a gallop kicks up is not.
+      const drops = boxes.filter(b => b.props?.backgroundColor === COLORS.I && (b.props?.bottom ?? 0) > 8 * PH)
+      for (const b of drops) {
+        expect(b.props?.width ?? 9).toBeLessThan(0.4)
+        expect((b.props?.bottom ?? 9) + (b.props?.height ?? 0)).toBeLessThan(ROWS)
+      }
+      seen += drops.length
+    }
+    if (drips) expect(seen).toBeGreaterThan(10)
+    else expect(seen).toBe(0)
+    expect(mostBoxes).toBeLessThanOrEqual(TREE_BOXES)
     await ui.unmount()
   })
 }

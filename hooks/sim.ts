@@ -75,7 +75,7 @@ export type Pose =
   | 'drop'
   | 'land'
   | 'shake'
-  // Snowed under: it shakes the heap off its head.
+  // Snowed under, or soaked by the rain: it shakes it off.
   | 'shed'
 
 /**
@@ -353,6 +353,17 @@ export const CLUMP_GONE = 0.3
 // half of it at the outermost and five halves in the middle).
 export const CAP_HOLD = 120
 export const SHED_TICKS = SHAKE_TICKS
+// Out in the rain it gets wet (ticks): after so long drops fall from its
+// head, one every so many ticks, a side at a time; then oftener; then,
+// soaked, it shakes itself dry as it shakes snow off, and so many drops fly.
+export const WET_AT = [100, 220] as const
+export const DRIP_EVERY = [36, 20] as const
+export const SOAKED = 350
+export const SPRAY = 9
+// Where a drop leaves the head: how far from its middle (columns), at its
+// edge, and how far under it (sprite pixels).
+export const DRIP_OUT = 1.5
+export const DRIP_UNDER = 4
 export const SHED_FLING = 2
 export const FLING_OUT = 0.3
 export const FLING_UP = 0.1
@@ -477,8 +488,12 @@ export function createCat(env: CatEnv): Cat {
   let wasAloft = false
   /** Ticks of snow gathered on its head. */
   let capT = 0
-  /** Clumps of it falling off: middle column, rows up, velocity, side in sprite pixels. */
+  /** Clumps of it falling off: middle column, rows up, velocity, side in sprite pixels. Drops of rain off a wet cat, too. */
   let clumps: { x: number; y: number; vx: number; vy: number; size: 1 | 2 }[] = []
+  /** Ticks of rain on it, the ticks since a drop last fell from it, and the side the next falls from. */
+  let wetT = 0
+  let dripT = 0
+  let dripSide: 1 | -1 = 1
 
   const rand = () => {
     sim.seed = (Math.imul(sim.seed, 1664525) + 1013904223) >>> 0
@@ -624,26 +639,71 @@ export function createCat(env: CatEnv): Cat {
   const bearsSnow = (v: View) =>
     BEARS_SNOW.has(v.kind) && v.lift === 0 && v.sink === 0 && !v.isPuffed && v.face < 0 && petHold === 0
 
-  // Off its head, all of it: clumps fall from where the head is now, more
-  // the more had gathered, spread across it and thrown a little apart.
-  // Flung, shaken off: more of them, out to both sides and up before they fall.
-  const dropCap = (isFlung = false) => {
-    const stage = capStage()
-    capT = 0
-    if (stage === 0) return
+  // Where its head is now, as it was last drawn: its middle (column), and
+  // the height of a spot so many sprite pixels over that (rows).
+  const headSpot = (over: number): [number, number] => {
     const f = frameOf(shown, env.isMotionReduced())
     const [ex, ey] = f.eye
-    const x = shown.x + (f.dx + ex) * PW
-    const y = (f.h - (ey - 9)) * PH + shown.lift
-    const last = isFlung ? stage + 2 : stage
+    return [shown.x + (f.dx + ex) * PW, (f.h - (ey - over)) * PH + shown.lift]
+  }
+
+  // Off the top of its head: so many of them, spread across it and thrown a
+  // little apart. Flung, shaken off: out to both sides and up before they
+  // fall, in a fan, the middle ones thrown highest and the outer ones furthest.
+  const scatter = (count: number, isFlung: boolean, size: (i: number) => 1 | 2) => {
+    const [x, y] = headSpot(9)
+    const last = count - 1
     for (let i = 0; i <= last; i++) {
       // From one side of the head to the other: -0.5 to 0.5.
       const out = i / last - 0.5
       const vx = out * (isFlung ? 2 * FLING_OUT : 0.14)
-      // A fan: the middle ones thrown highest, the outer ones furthest.
       const vy = isFlung ? -FLING_UP * (2.5 - 4 * Math.abs(out)) : -0.02 * (1 - Math.abs(out))
-      clumps.push({ x: x + out * 1.1, y, vx, vy, size: i % 2 === 0 ? 2 : 1 })
+      clumps.push({ x: x + out * 1.1, y, vx, vy, size: size(i) })
     }
+  }
+
+  // Off its head, all of it: clumps fall from where the head is now, more
+  // the more had gathered; flung, more again.
+  const dropCap = (isFlung = false) => {
+    const stage = capStage()
+    capT = 0
+    if (stage === 0) return
+    scatter(stage + (isFlung ? 3 : 1), isFlung, i => (i % 2 === 0 ? 2 : 1))
+  }
+
+  // Rain falls on it: not where snow does, the sky has one or the other.
+  const isRaining = () => env.props().rain && !env.props().snow
+  const wetStage = () => WET_AT.filter(t => wetT >= t).length
+  const isSoaked = () => wetT >= SOAKED
+
+  // Shaken dry: the rain on it flies off in drops, if it was wet enough to drip.
+  const shakeDry = () => {
+    const stage = wetStage()
+    wetT = 0
+    dripT = 0
+    if (stage > 0) scatter(SPRAY, true, i => (i % 2 === 0 ? 2 : 1))
+  }
+
+  // The rain on it, by how it was last drawn: wetter by the tick, whatever it
+  // does, until it shakes; and wet enough, a head that is up and still drips,
+  // a drop let go from one side of it and then the other. Not asleep: a
+  // sleeping cat is not drawn again but to breathe.
+  const stepWet = () => {
+    if (!isRaining()) {
+      wetT = 0
+      return
+    }
+    if (!isSoaked()) wetT++
+    const stage = wetStage()
+    if (stage === 0 || POSES[sim.pose].isDormant || !bearsSnow(shown)) {
+      dripT = 0
+      return
+    }
+    if (++dripT < DRIP_EVERY[stage - 1]!) return
+    dripT = 0
+    const [x, y] = headSpot(-DRIP_UNDER)
+    clumps.push({ x: x + dripSide * DRIP_OUT, y, vx: 0, vy: 0, size: 2 })
+    dripSide = dripSide === 1 ? -1 : 1
   }
 
   // Heaped as high as it gets, and has been a while.
@@ -1593,9 +1653,10 @@ export function createCat(env: CatEnv): Cat {
       step: () => {
         if (!env.props().busy && sim.quiet >= SLEEP_TICKS) begin('sleep', 0)
         else if (--sim.idle <= 0) next()
-        // Snowed under, it shakes it off, where the shake is over before it
-        // would do anything else or fall asleep: it is no later for it.
-        else if (isSnowedUnder() && sim.idle > SHED_TICKS && (env.props().busy || sim.quiet + SHED_TICKS + 1 < SLEEP_TICKS)) {
+        // Snowed under, or soaked by the rain, it shakes it off, where the
+        // shake is over before it would do anything else or fall asleep: it
+        // is no later for it.
+        else if ((isSnowedUnder() || isSoaked()) && sim.idle > SHED_TICKS && (env.props().busy || sim.quiet + SHED_TICKS + 1 < SLEEP_TICKS)) {
           begin('shed', SHED_TICKS)
         }
       },
@@ -1829,7 +1890,9 @@ export function createCat(env: CatEnv): Cat {
     shake: {
       work: 'ignore',
       isHandled: true,
+      // Out in the rain, the shake dries it too.
       step: () => {
+        if (sim.t === SHED_FLING) shakeDry()
         if (sim.t >= sim.dur) putDown()
       },
       view: v => {
@@ -1843,10 +1906,13 @@ export function createCat(env: CatEnv): Cat {
       // Its wait for what it does next runs on as it shakes, as if it sat.
       step: () => {
         sim.idle--
-        if (sim.t === SHED_FLING) dropCap(true)
+        if (sim.t === SHED_FLING) {
+          dropCap(true)
+          shakeDry()
+        }
         if (sim.t >= sim.dur) begin('sit', 0)
       },
-      // The first shakes with the snow still on; as it flies off, fur on
+      // The first shakes with the snow, or the rain, still on; as it flies off, fur on
       // end; then a pleased squint.
       view: v => {
         const t = sim.t
@@ -1885,8 +1951,9 @@ export function createCat(env: CatEnv): Cat {
       lift = 0
       fly = null
       hunt = null
-      // No snow falls: none gathers, and what had is gone.
+      // No snow falls and no rain: none gathers, and what had is gone.
       capT = 0
+      wetT = 0
       clumps = []
       syncWork()
       tellRegion()
@@ -1900,6 +1967,7 @@ export function createCat(env: CatEnv): Cat {
     stepStars()
     stepPrints()
     stepCap()
+    stepWet()
     if (petHold > 0) petHold--
     if (grumpyT > 0) grumpyT--
     if (flickT > 0) flickT--

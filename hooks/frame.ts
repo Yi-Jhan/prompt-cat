@@ -143,7 +143,8 @@ export const COLORS: Record<Code, string> = {
   // the clumps that fall off its head. The field and the flakes are the
   // snow's own drawing (snow.tsx).
   A: SNOW_FIELD,
-  // Water: what running in the rain kicks up, the blue of the near drops
+  // Water: what running in the rain kicks up and what falls and flies from a
+  // wet cat, the blue of the near drops
   // (rain.tsx).
   I: '#8fb0dc',
   // The Santa hat: red felt, and the fur of its brim and bobble.
@@ -687,7 +688,7 @@ export type View = {
   cap: number
   /** Paw prints in the snow: middle in columns, the near feet's row or the far, how far filled in. */
   prints: { x: number; row: 0 | 1; s: number }[]
-  /** Snow falling off its head: left edge in columns, bottom in rows, side in sprite pixels. */
+  /** Snow falling off its head, or in the rain the drops off a wet cat: left edge in columns, bottom in rows, side in sprite pixels. */
   clumps: { x: number; y: number; size: 1 | 2 }[]
 }
 
