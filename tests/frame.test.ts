@@ -19,7 +19,7 @@ import {
   propBoxes,
 } from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
-import { LEAF, PH, leafFoot, leafTop } from '../hooks/geometry'
+import { LEAF, PH, PLANTED, leafFoot, leafTop, plantedFoot, plantedTop } from '../hooks/geometry'
 import { REGION_ROWS } from '../hooks/region'
 import { MAX_PRINTS } from '../hooks/sim'
 
@@ -527,6 +527,68 @@ test('facing the other way the leaf is the other way round, its stalk on the oth
   expect(left.left).toBe(w - 1 - right.right)
   expect(left.right).toBe(w - 1 - right.left)
   expect(left.top).toBe(right.top)
+})
+
+// The leaf stuck in the ground over a cat asleep in the rain.
+const plantedOf = (over: Partial<View>) => {
+  const f = frameOf({ ...INITIAL_VIEW, kind: 'sleep', eyes: 'closed', rain: true, ...over }, false)
+  const cells = (code: string) => f.g.flatMap((row, y) => row.flatMap((c, x) => (c === code ? [[x, y] as const] : [])))
+  const green = cells('g')
+  const xs = green.map(p => p[0])
+  const ys = green.map(p => p[1])
+  return { f, cells, green, left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }
+}
+
+test('asleep in the rain the leaf is stuck in the ground by its rump and bent over all of it: where PLANTED says, clear of the cat, the frame no bigger for it', () => {
+  expect(plantedOf({}).green.length).toBe(0)
+  for (const hat of [false, true]) {
+    const bare = plantedOf({ hat })
+    const { f, cells, green, left, right, bottom } = plantedOf({ leaf: 3, hat })
+    expect(green.length).toBeGreaterThan(300)
+    const px = (n: number) => n / f.res
+    const rows = f.g.length
+    // The frame is the sleeping cat's own: it does not jump as the leaf goes in.
+    expect(rows).toBe(bare.f.g.length)
+    expect(f.g[0]!.length).toBe(bare.f.g[0]!.length)
+    // Where PLANTED says it is: the rain ends on it there.
+    expect(Math.abs(px((left + right + 1) / 2) + f.dx - PLANTED.cx)).toBeLessThan(1)
+    expect(Math.abs(px(right - left + 1) - 2 * LEAF.rx)).toBeLessThan(1.5)
+    for (const off of [-0.7, -0.35, 0, 0.35, 0.7]) {
+      const x = Math.round((PLANTED.cx + off * LEAF.rx - f.dx) * f.res)
+      const ys = green.filter(p => p[0] === x).map(p => p[1])
+      expect(Math.abs(px(rows - Math.min(...ys)) - plantedTop(off))).toBeLessThan(1.5)
+      expect(Math.abs(px(rows - Math.max(...ys) - 1) - plantedFoot(off))).toBeLessThan(1.5)
+    }
+    // Its tip the lowest of it, past the cat's head: where the rain runs off.
+    expect(Math.abs(px(rows - bottom - 1) - PLANTED.tipUp)).toBeLessThan(1.5)
+    expect(PLANTED.tipX).toBeLessThan(f.eye[0] + f.dx - 8)
+    // Over all of the cat and clear of it: the cat under it is the cat as
+    // it sleeps with none, but where the stalk stands by its rump.
+    const black = bare.cells('B')
+    expect(Math.min(...black.map(p => p[0]))).toBeGreaterThan(left)
+    expect(Math.max(...black.map(p => p[0]))).toBeLessThan(right + 2 * f.res)
+    expect(bottom).toBeLessThan(Math.min(...black.map(p => p[1])))
+    const under = black.filter(p => px(p[0]) + f.dx < PLANTED.cx + LEAF.rx)
+    expect(under.every(p => f.g[p[1]]![p[0]] === 'B')).toBe(true)
+    // The stalk: up out of the ground beside the cat, to the leaf.
+    const stalk = cells('r').filter(p => p[1] > bottom)
+    expect(Math.max(...stalk.map(p => p[1]))).toBeGreaterThan(rows - 2 * f.res)
+    expect(stalk.every(p => px(p[0]) + f.dx > PLANTED.cx + LEAF.rx)).toBe(true)
+    // Veins on it, and rain beaded on it.
+    expect(cells('r').filter(p => p[1] <= bottom).length).toBeGreaterThan(40)
+    expect(cells('w').length).toBeGreaterThan(6)
+    expect(boxesWithin(f, TREE_BOXES - 40).length).toBe(boxesWithin(f, Infinity).length)
+  }
+  // It stands still as the cat breathes under it.
+  expect(plantedOf({ leaf: 3, breath: 1 }).top).toBe(plantedOf({ leaf: 3 }).top)
+  expect(plantedOf({ leaf: 3, breath: 1 }).green.length).toBe(plantedOf({ leaf: 3 }).green.length)
+  // Facing the other way it is the other way round, to a pixel: the frame
+  // is an odd number of them across.
+  const right = plantedOf({ leaf: 3 })
+  const turned = plantedOf({ leaf: 3, facing: -1 })
+  const w = right.f.g[0]!.length
+  expect(Math.abs(turned.left - (w - 1 - right.right))).toBeLessThanOrEqual(1)
+  expect(Math.abs(turned.right - (w - 1 - right.left))).toBeLessThanOrEqual(1)
 })
 
 test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {

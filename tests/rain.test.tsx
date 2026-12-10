@@ -1,8 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import { COLORS } from '../hooks/frame'
-import { LEAF, PH, PW, leafFoot, leafTop } from '../hooks/geometry'
-import { rainAt, roofAt } from '../hooks/rain'
+import { LEAF, PH, PLANTED, PW, leafFoot, leafTop } from '../hooks/geometry'
+import { rainAt, roofAt, TIP_BEAD, TIP_DRIP } from '../hooks/rain'
 import { when } from './sky'
 
 const COLUMNS = 120
@@ -248,6 +248,89 @@ test('the leaf leans away from its stalk: the rain ends lower on the side the ca
   expect(Math.abs(high - stalk)).toBeLessThan(PH)
   // As wide either way, and no leaf at -1.
   expect(roofAt(60, -1)).toBe(-1)
+})
+
+test('stuck in the ground over a sleeping cat the leaf is lower and the other way round: the rain ends on it, none falls on the cat, and it runs off the tip', () => {
+  const columns = 120
+  const leaf = 60
+  type Wet = ReturnType<typeof rainAt>[number]
+  const key = (b: Wet) => [b.x, b.y, b.w, b.h, b.c].join()
+  const scan = (facing: 1 | -1, planted: boolean) => Array.from({ length: 400 }, (_, i) => roofAt(56 + i * 0.02, leaf, facing, planted))
+  const mean = (ns: number[]) => ns.reduce((a, b) => a + b, 0) / ns.length
+  const halves = (roofs: number[]) => {
+    const over = roofs.filter(r => r >= 0)
+    return [mean(over.slice(0, over.length >> 1)), mean(over.slice(over.length >> 1))] as const
+  }
+  // As wide as the leaf it held, and lower by as much everywhere.
+  const held = scan(1, false).filter(r => r >= 0)
+  const stuck = scan(1, true).filter(r => r >= 0)
+  expect(Math.abs(stuck.length - held.length)).toBeLessThanOrEqual(1)
+  expect(Math.abs(Math.max(...held) - Math.max(...stuck) - PLANTED.drop * PH)).toBeLessThan(1.5 * PH)
+  // Its stalk is by the cat's rump, on its right as it faces right: there
+  // it is high, and low over the cat's head.
+  const [tip, stalk] = halves(scan(1, true))
+  expect(stalk - tip).toBeGreaterThan(LEAF.lean * PH)
+  const [stalkLeft, tipRight] = halves(scan(-1, true))
+  expect(Math.abs(stalkLeft - stalk)).toBeLessThan(PH)
+  expect(Math.abs(tipRight - tip)).toBeLessThan(PH)
+
+  // Under where its tip is: left of its middle, as the cat faces right.
+  const tipX = leaf + (PLANTED.tipX - PLANTED.cx) * PW
+  expect(tipX).toBeLessThan(leaf - 0.7 * HALF)
+  const tipY = PLANTED.tipUp * PH
+  const isDrip = (b: Wet) => b.w > PW * 0.9 && b.h <= 2 * PH + 0.001 && Math.abs(b.x + b.w / 2 - tipX) < 0.01
+  let reached = 0
+  let ended = 0
+  const beads: number[] = []
+  const falls: number[] = []
+  for (let t = 0; t < 400; t++) {
+    const open = rainAt(t, columns, 3)
+    const kept = rainAt(t, columns, 3, leaf, 1, true)
+    const was = new Set(open.map(key))
+    const isUnder = (b: Wet) => Math.abs(b.x - leaf) < 0.4 * HALF
+    reached += open.filter(b => isUnder(b) && b.y < UNDERSIDE - (PLANTED.drop + 3) * PH).length
+    const drips = kept.filter(isDrip)
+    for (const b of kept) {
+      if (drips.includes(b)) continue
+      // Over the cat none comes lower than the leaf's top is there.
+      if (isUnder(b)) expect(b.y).toBeGreaterThanOrEqual(OVERHEAD - (PLANTED.drop + 1.5) * PH)
+      if (was.has(key(b))) continue
+      // What is not as it was ends on the leaf, or is the splash under its tip.
+      if (b.y < PH * 1.5 && Math.abs(b.x - tipX) < 6 * PW) continue
+      expect(b.y).toBeGreaterThanOrEqual(ENDS - (PLANTED.drop + 1) * PH)
+      expect(Math.abs(b.x - leaf)).toBeLessThan(HALF + 6 * PW)
+      ended++
+    }
+    // The drop off its tip: gathering under it, small and then full, and
+    // falling from there.
+    const hung = drips.filter(b => Math.abs(b.y + b.h - tipY) < 0.001)
+    const size = hung.length === 0 ? 0 : Math.round(hung[0]!.w / PW)
+    beads.push(size)
+    falls.push(...drips.filter(b => !hung.includes(b)).map(b => b.y))
+    expect(drips.length).toBeLessThanOrEqual(2)
+    const isFar = (b: Wet) => Math.abs(b.x - leaf) > HALF + 2
+    expect(kept.filter(isFar).map(key)).toEqual(open.filter(isFar).map(key))
+  }
+  expect(reached).toBeGreaterThan(20)
+  expect(ended).toBeGreaterThan(20)
+  // One every so often: the bead small, then full; then gone from under the
+  // tip, and falling.
+  const [small, full] = TIP_BEAD
+  const from = beads.findIndex((size, i) => i > 0 && size === 1 && beads[i - 1] === 0)
+  expect(beads.slice(from, from + TIP_DRIP)).toEqual([
+    ...Array.from({ length: small - full }, () => 1),
+    ...Array.from({ length: full }, () => 2),
+    ...Array.from({ length: TIP_DRIP - small }, () => 0),
+  ])
+  expect(beads.slice(from + TIP_DRIP, from + 2 * TIP_DRIP)).toEqual(beads.slice(from, from + TIP_DRIP))
+  expect(falls.length).toBeGreaterThan(50)
+  expect(Math.min(...falls)).toBeLessThan(4 * PH)
+  expect(Math.max(...falls)).toBeLessThan(tipY - 2 * PH)
+
+  // Held up, nothing runs off it here: the cat draws that itself.
+  expect(rainAt(13, columns, 3, leaf, 1).filter(isDrip).length).toBe(0)
+  // At the region's side, where no rain falls, none drips either.
+  expect(rainAt(13, columns, 3, 4, 1, true).filter(b => b.w > PW * 0.9 && b.x < 4).length).toBe(0)
 })
 
 test('sat in the rain the cat takes its leaf up, and the rain no longer falls under it', { timeoutMs: 120_000 }, async ($, on) => {

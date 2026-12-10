@@ -3,7 +3,7 @@ import type { ClientModule } from 'claude-code'
 import { startFall } from './fall'
 import type { Fall } from './fall'
 import { hash } from './field'
-import { LEAF, PH, PW, SEAM, SNOW_EDGE, leafTop, round } from './geometry'
+import { LEAF, PH, PW, PLANTED, SEAM, SNOW_EDGE, leafTop, plantedTop, round } from './geometry'
 import { RAIN_DEFAULTS, propsOf } from './props'
 import { REGION_ROWS } from './region'
 import type { RainProps } from './props'
@@ -70,12 +70,49 @@ function splash(x: number, age: number, base = 0): Wet[] {
 // The leaf leans, lower away from its stalk, which is on the cat's left as
 // it faces right: so which way it faces says which side is the low one. The
 // drop slants, so it is over the leaf a little to the right of where it
-// would have landed.
-export function roofAt(landing: number, shelter: number, facing = 1): number {
+// would have landed. planted: the leaf is stuck in the ground over the cat
+// as it sleeps (PLANTED): the other way round, its stalk on the cat's right
+// as it faces right, and lower.
+export function roofAt(landing: number, shelter: number, facing = 1, planted = false): number {
   if (shelter < 0) return -1
-  const off = ((landing + LEAF.up * PH * SLANT - shelter) / (LEAF.rx * PW)) * (facing < 0 ? -1 : 1)
+  const crown = planted ? LEAF.up - PLANTED.drop : LEAF.up
+  const off = ((landing + crown * PH * SLANT - shelter) / (LEAF.rx * PW)) * (facing < 0 ? -1 : 1)
   if (Math.abs(off) >= 1) return -1
-  return Math.round(leafTop(off)) * PH
+  return Math.round(planted ? plantedTop(off) : leafTop(off)) * PH
+}
+
+// The rain runs off the tip of a leaf stuck in the ground: a drop every so
+// many ticks. It gathers under the tip first, a bead so many ticks before it
+// falls and full so many before; then it falls (rows a tick, a tick), and
+// splashes where it lands.
+export const TIP_DRIP = 16
+export const TIP_BEAD = [6, 3] as const
+const TIP_FALL = 0.04
+
+// What shows of that at a tick: the drop let go this time round, falling or
+// splashing, and the next one gathering. Drawn here, not by the cat: asleep,
+// the cat is drawn again only to breathe. The tip is on the side the cat's
+// head is, its left as it faces right.
+function tipDrip(t: number, columns: number, shelter: number, facing: number): Wet[] {
+  const x = shelter + (PLANTED.tipX - PLANTED.cx) * PW * (facing < 0 ? -1 : 1)
+  // Only where the rain falls.
+  if (x < SNOW_EDGE || x > columns - SNOW_EDGE) return []
+  const tip = PLANTED.tipUp * PH
+  const age = ((t % TIP_DRIP) + TIP_DRIP) % TIP_DRIP
+  const out: Wet[] = []
+  // From where the bead hung, full.
+  const hung = tip - 2 * PH
+  const fallen = (TIP_FALL * age * (age + 1)) / 2
+  if (fallen < hung) out.push({ x: x - PW, y: Math.round((hung - fallen) / PH) * PH, w: 2 * PW, h: 2 * PH, c: NEAR })
+  else {
+    const landed = Math.ceil((Math.sqrt(1 + (8 * hung) / TIP_FALL) - 1) / 2)
+    if (age - landed < SPLASH_TICKS) out.push(...splash(across(x), age - landed))
+  }
+  if (age >= TIP_DRIP - TIP_BEAD[0]) {
+    const size = age >= TIP_DRIP - TIP_BEAD[1] ? 2 : 1
+    out.push({ x: x - (size * PW) / 2, y: tip - size * PH, w: size * PW, h: size * PH, c: NEAR })
+  }
+  return out
 }
 
 // What shows of the rain at a tick, over a region so many columns by rows.
@@ -85,8 +122,9 @@ export function roofAt(landing: number, shelter: number, facing = 1): number {
 // (column), -1 for none: a drop that comes down on it ends there, a near one
 // with its splash on the leaf, and is not seen again until its next time
 // round, which comes when it would have. facing: which way the cat under it
-// faces, 1 right or -1 left.
-export function rainAt(t: number, columns: number, rows: number, shelter = -1, facing = 1): Wet[] {
+// faces, 1 right or -1 left; planted: the leaf is stuck in the ground over it, not held up, and the rain
+// runs off its tip.
+export function rainAt(t: number, columns: number, rows: number, shelter = -1, facing = 1, planted = false): Wet[] {
   const out: Wet[] = []
   // Only over the message box: none lands past its sides.
   const room = columns - 2 * SNOW_EDGE
@@ -102,7 +140,7 @@ export function rainAt(t: number, columns: number, rows: number, shelter = -1, f
     const lap = Math.floor(begun / cycle)
     const age = begun - lap * cycle
     const landing = across(SNOW_EDGE + hash(i, 5 + lap) * room)
-    const roof = roofAt(landing, shelter, facing)
+    const roof = roofAt(landing, shelter, facing, planted)
     if (roof >= 0) {
       // On the leaf: it lands sooner, and higher.
       const hit = Math.ceil((RAIN_TOP - roof) / speed)
@@ -123,6 +161,7 @@ export function rainAt(t: number, columns: number, rows: number, shelter = -1, f
     if (top - bottom < MIN_DROP * PH) continue
     out.push({ x: across(landing + bottom * SLANT), y: bottom, w: PW, h: top - bottom, c: isNear ? NEAR : FAR })
   }
+  if (planted && shelter >= 0) out.push(...tipDrip(t, columns, shelter, facing))
   return out
 }
 
@@ -141,7 +180,7 @@ const rain: ClientModule<RainProps, Fall> = (props, surface) => {
   // Placed up from the region's bottom edge, which stays put as the region
   // grows or shrinks. Far drops first, the near ones and their splashes over
   // them. The cat is drawn over all of it, by its own Client.
-  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing)
+  const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing, latest.planted)
   const box = (b: Wet) => (
     <Box
       position="absolute"

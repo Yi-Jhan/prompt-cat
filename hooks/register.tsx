@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, Timer } from 'claude-code'
 
-import { LEASE_MS, REGION_ROWS, facingOf, idleOf, rowsOf, shelterOf } from './region'
+import { LEASE_MS, REGION_ROWS, facingOf, idleOf, plantedOf, rowsOf, shelterOf } from './region'
 import type { CatProps, RainProps, SnowProps, SnowmanProps } from './props'
 import { monthOf, seedAt, skyOf, snowLies } from './weather'
 import { tallyOf, workOf } from './work'
@@ -27,6 +27,8 @@ const idle = atom({ plugin: 'prompt-cat', key: 'idle' } as const, false)
 const shelter = atom({ plugin: 'prompt-cat', key: 'shelter' } as const, -1)
 // Which way the cat faced as it said so: the leaf leans away from its stalk.
 const facing = atom({ plugin: 'prompt-cat', key: 'facing' } as const, 1)
+// Whether that leaf is stuck in the ground over the cat, asleep, not held up.
+const planted = atom({ plugin: 'prompt-cat', key: 'planted' } as const, false)
 const hat = atom({ plugin: 'prompt-cat', key: 'hat' } as const, false)
 
 // The month the cat wears its Santa hat.
@@ -117,6 +119,8 @@ export const register: Register = on => {
     const way = facingOf(e.data)
     // Only under a leaf does it matter: a cat turning as it walks says nothing new.
     if (way !== undefined && under !== undefined && under >= 0) await update($, facing, was => (was === way ? was : way))
+    const stuck = plantedOf(e.data)
+    if (stuck !== undefined) await update($, planted, was => (was === stuck ? was : stuck))
     lapse?.cancel()
     lapse =
       asked > REGION_ROWS
@@ -178,7 +182,7 @@ export const register: Register = on => {
     const seed = await read($, terrain)
     const snowProps: SnowProps = { terrain: seed, thaw: isThaw, idle: isIdle }
     const snowmanProps: SnowmanProps = { terrain: seed, thaw: isThaw }
-    const rainProps: RainProps = { idle: isIdle, shelter: await read($, shelter), facing: await read($, facing) }
+    const rainProps: RainProps = { idle: isIdle, shelter: await read($, shelter), facing: await read($, facing), planted: await read($, planted) }
     const sky = isSnowy
       ? [
           <Client key="snowman" module="./snowman.tsx" width={width} height={height} props={snowmanProps} />,

@@ -46,8 +46,8 @@ export const rowsFor = (needs: RegionNeeds): number =>
     needs.tall ? TALL_ROWS : 0,
   )
 
-/** The cat's word, as it is posted. shelter: the middle of its leaf (column), or -1 with none up; facing: which way the cat faces. */
-export const ask = (rows: number, idle: boolean, shelter = -1, facing: 1 | -1 = 1): CatMessage => ({ rows, idle, shelter, facing })
+/** The cat's word, as it is posted. shelter: the middle of its leaf (column), or -1 with none over it; facing: which way the cat faces; planted: the leaf is stuck in the ground over it, asleep, not held up. */
+export const ask = (rows: number, idle: boolean, shelter = -1, facing: 1 | -1 = 1, planted = false): CatMessage => ({ rows, idle, shelter, facing, planted })
 
 /**
  * The rows a posted message asks for, whole and within what the region may
@@ -80,4 +80,11 @@ export const facingOf = (data: unknown): 1 | -1 | undefined => {
   if (typeof data !== 'object' || data === null) return undefined
   const { facing } = data as { facing?: unknown }
   return facing === 1 || facing === -1 ? facing : undefined
+}
+
+/** Whether a posted message says the leaf is stuck in the ground over the cat, or undefined where it does not say. */
+export const plantedOf = (data: unknown): boolean | undefined => {
+  if (typeof data !== 'object' || data === null) return undefined
+  const { planted } = data as { planted?: unknown }
+  return typeof planted === 'boolean' ? planted : undefined
 }

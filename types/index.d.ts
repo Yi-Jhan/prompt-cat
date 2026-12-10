@@ -25,7 +25,8 @@
 // leaf is that the cat, sitting in the rain, holds over itself, as it last
 // said: its middle (column), or -1 with none up; the rain's drops end on it
 // (its shape is geometry.ts's LEAF). facing: which way the cat faced as it
-// said so, 1 right or -1 left: the leaf leans away from its stalk. hat: it is December,
+// said so, 1 right or -1 left: the leaf leans away from its stalk. planted: the
+// leaf is stuck in the ground over the cat as it sleeps, not held up (geometry.ts's PLANTED). hat: it is December,
 // so the cat wears a Santa hat, whatever the sky.
 declare module 'claude-code' {
   interface PluginState {
@@ -44,10 +45,11 @@ declare module 'claude-code' {
       idle: boolean
       shelter: number
       facing: number
+      planted: boolean
       hat: boolean
     }
   }
 }
 
-/** What the cat posts: the rows its region should take from now on, whether it is idle, where its leaf is (-1: none), and which way it faces. */
-export type CatMessage = { rows: number; idle: boolean; shelter: number; facing: 1 | -1 }
+/** What the cat posts: the rows its region should take from now on, whether it is idle, where its leaf is (-1: none), which way it faces, and whether the leaf is stuck in the ground over it. */
+export type CatMessage = { rows: number; idle: boolean; shelter: number; facing: 1 | -1; planted: boolean }

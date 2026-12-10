@@ -4,7 +4,7 @@ import type { ClientPointerType } from 'claude-code'
 import type { CatMessage } from '../types'
 import type { View } from '../hooks/frame'
 import { CAP_STAGES, CW } from '../hooks/frame'
-import { LEAF, PH, PW } from '../hooks/geometry'
+import { LEAF, PH, PLANTED, PW } from '../hooks/geometry'
 import {
   CAP_AT,
   CAP_HOLD,
@@ -14,12 +14,15 @@ import {
   LEAF_BEAD,
   LEAF_DRIP,
   LEAF_RISE,
+  LEAF_WATCH,
   MAX_PRINTS,
   PRINT_EDGE,
   PRINT_FILL,
   PRINT_THIN,
+  RAIN_SLEEP_TICKS,
   SHED_FLING,
   SHED_TICKS,
+  SLEEP_TICKS,
   SOAKED,
   SPRAY,
   STRIDE,
@@ -97,11 +100,11 @@ test('three quick clicks bring up the big face, and the region grows for it', ()
   for (let i = 0; i < 3; i++) c.click(...c.onCat())
   c.run(1)
   expect(c.view().face).toBeGreaterThanOrEqual(0)
-  expect(c.told).toContainEqual({ rows: 7, idle: false, shelter: -1, facing: 1 })
+  expect(c.told).toContainEqual({ rows: 7, idle: false, shelter: -1, facing: 1, planted: false })
   // It goes again, and so does the room it took.
   c.run(120)
   expect(c.view().face).toBe(-1)
-  expect(c.told[c.told.length - 1]).toEqual({ rows: 3, idle: false, shelter: -1, facing: 1 })
+  expect(c.told[c.told.length - 1]).toEqual({ rows: 3, idle: false, shelter: -1, facing: 1, planted: false })
 })
 
 test('a click on empty space drops a ball, and it runs for it', () => {
@@ -571,11 +574,12 @@ for (const [sky, props] of [
 const rained = (props: Partial<CatProps> = {}) => {
   const c = aCat()
   c.setProps({ rain: true, ...props })
-  const ticks: { pose: Pose; v: View; shelter: number }[] = []
+  const ticks: { pose: Pose; v: View; shelter: number; planted: boolean }[] = []
   const step = (n: number) => {
     for (let i = 0; i < n; i++) {
       c.cat.tick()
-      ticks.push({ pose: c.cat.pose(), v: c.view(), shelter: c.told[c.told.length - 1]?.shelter ?? -1 })
+      const said = c.told[c.told.length - 1]
+      ticks.push({ pose: c.cat.pose(), v: c.view(), shelter: said?.shelter ?? -1, planted: said?.planted ?? false })
     }
   }
   const stepUntil = (isThere: () => boolean, most = 6_000) => {
@@ -643,21 +647,67 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
   expect(ticks.every(t => t.v.cap === 0 && t.v.prints.length === 0)).toBe(true)
 })
 
-test('asleep in the rain it sleeps on, soaked, and nothing drips: woken, it shakes itself dry once it sits', () => {
+test('asleep in the rain its leaf is stuck in the ground over it, and it says where: it sleeps dry, and nothing drips; woken, the leaf is off it and it has nothing to shake off', () => {
   const { c, ticks, step, stepUntil } = rained()
   expect(stepUntil(() => c.cat.pose() === 'sleep')).toBe(true)
+  const slept = ticks.length - 1
+  // Held up until it lay down, and stuck in the ground over it from the tick it sleeps.
+  expect(ticks.slice(0, slept).every(t => t.v.leaf !== 3 && !t.planted)).toBe(true)
+  expect(ticks.slice(0, slept).some(t => t.v.leaf === 2)).toBe(true)
+  expect(ticks[slept]!.v.leaf).toBe(3)
   // What ran off its leaf as it lay down has landed.
   step(20)
   const from = ticks.length
   step(SOAKED + 200)
-  expect(ticks.slice(from).every(t => t.pose === 'sleep' && t.v.clumps.length === 0 && t.v.leaf === 0 && t.shelter === -1)).toBe(true)
+  const asleep = ticks.slice(from)
+  expect(asleep.every(t => t.pose === 'sleep' && t.v.clumps.length === 0 && t.v.leaf === 3 && t.planted)).toBe(true)
+  // Where the leaf's middle is: over the middle of the cat as it lies.
+  const v = asleep[0]!.v
+  const middle = v.x + (v.facing === 1 ? PLANTED.cx : CW - PLANTED.cx) * PW
+  expect(asleep.every(t => Math.abs(t.shelter - middle) < 1)).toBe(true)
+  expect(c.told[c.told.length - 1]!.facing).toBe(v.facing)
+  // Nothing of it changes but with its breath.
+  const but = (w: View) => JSON.stringify({ ...w, breath: 0 })
+  expect(asleep.every(t => but(t.v) === but(v))).toBe(true)
 
+  // Woken, the leaf is off it at once, and it says so; dry, it does not
+  // shake, and sat a while it has its leaf up again.
   c.click(...c.onCat(0.4))
   const woke = ticks.length
   step(120)
-  const poses = ticks.slice(woke).map(t => t.pose).filter((p, i, all) => p !== all[i - 1])
-  expect(poses.slice(0, 4)).toEqual(['wake', 'sit', 'shed', 'sit'])
-  expect(ticks.slice(woke).some(t => t.v.clumps.length >= SPRAY)).toBe(true)
+  const after = ticks.slice(woke)
+  expect(after.every(t => t.v.leaf !== 3 && !t.planted)).toBe(true)
+  expect(after[0]!.shelter).toBe(-1)
+  expect(after.every(t => t.pose !== 'shed' && t.v.clumps.every(d => d.size <= 2))).toBe(true)
+  expect(after.some(t => t.v.leaf === 2)).toBe(true)
+})
+
+test('under a clear sky, in the snow, in the thaw, or asked for less motion, no leaf is stuck in the ground over a sleeping cat', () => {
+  for (const props of [{}, { snow: true }, { thaw: true }, { rain: true, snow: true }] as const) {
+    const c = aCat()
+    c.setProps(props)
+    for (let i = 0; i < 6_000 && c.cat.pose() !== 'sleep'; i++) c.cat.tick()
+    expect(c.cat.pose()).toBe('sleep')
+    for (let i = 0; i < 40; i++) {
+      c.cat.tick()
+      expect(c.view().leaf).toBe(0)
+    }
+    expect(c.told.every(t => !t.planted && t.shelter === -1)).toBe(true)
+  }
+  // Asked for less motion no rain falls: nothing for a leaf to keep off.
+  const views: View[] = []
+  const told: CatMessage[] = []
+  const still = createCat({
+    size: () => ({ columns: 120, rows: 3 }),
+    isMotionReduced: () => true,
+    props: () => ({ ...QUIET, rain: true }),
+    show: v => views.push(v),
+    tell: m => told.push(m),
+  })
+  for (let i = 0; i < 2_500; i++) still.tick()
+  expect(views.length).toBeGreaterThan(0)
+  expect(views.every(v => v.leaf === 0)).toBe(true)
+  expect(told.every(t => !t.planted && t.shelter === -1)).toBe(true)
 })
 
 test('let go up high in the rain, the shake after the fall dries it too', () => {
@@ -751,6 +801,98 @@ test('under its leaf nothing drips from its head: the rain runs off the corner o
   expect(held.every(t => t.v.clumps.length <= 2)).toBe(true)
   // Beside the cat's head, not over it.
   expect(Math.abs(tip - (v.x + MIDDLE))).toBeGreaterThan(2)
+})
+
+test('under its leaf it watches one drop in three, the first of them the first: up at the bead as it gathers, and after it as it falls; the pointer about, it watches that', () => {
+  const watch = (c: ReturnType<typeof aCat>, ticks: { v: View }[], step: (n: number) => void) => {
+    const v = c.view()
+    const tip = v.x + (v.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW
+    const from = ticks.length
+    step(LEAF_DRIP * 8)
+    const held = ticks.slice(from)
+    expect(held.every(t => t.v.leaf === 2)).toBe(true)
+    const atTip = (t: { v: View }) => t.v.clumps.filter(d => Math.abs(d.x + (d.size * PW) / 2 - tip) < PW)
+    const isHung = (d: View['clumps'][number]) => Math.abs(d.y - (LEAF.tipUp - d.size) * PH) < 0.005
+    // Where each bead begins to gather.
+    const hung = held.map(t => atTip(t).some(isHung))
+    const beads = hung.flatMap((is, i) => (is && i > 0 && !hung[i - 1] ? [i] : []))
+    return { v, held, atTip, isHung, beads }
+  }
+
+  const { c, ticks, step, stepUntil } = rained({ busy: true })
+  expect(stepUntil(() => c.cat.pose() !== 'sit')).toBe(true)
+  expect(stepUntil(() => c.view().leaf === 2)).toBe(true)
+  const { v, held, atTip, isHung, beads } = watch(c, ticks, step)
+  expect(beads.length).toBeGreaterThan(5)
+  const [small] = LEAF_BEAD
+  beads.slice(0, 6).forEach((b, k) => {
+    const gathering = held.slice(b, b + small)
+    // Then it falls: for as long as it is in the air.
+    const falling: typeof held = []
+    for (let i = b + small + 1; i < held.length && atTip(held[i]!).some(d => !isHung(d)); i++) falling.push(held[i]!)
+    expect(falling.length).toBeGreaterThan(4)
+    if (k % LEAF_WATCH !== 0) {
+      // Not this one: its eyes where they are with Claude at work, up on the conversation.
+      expect([...gathering, ...falling].every(t => t.v.ox === 0 && t.v.oy === -1)).toBe(true)
+      return
+    }
+    // To the leaf's low side, where the cat faces, and up; then down after it.
+    expect(gathering.every(t => t.v.ox === v.facing && t.v.oy === -1)).toBe(true)
+    expect(falling.every(t => t.v.ox === v.facing)).toBe(true)
+    const down = falling.map(t => t.v.oy)
+    expect(down[0]).toBe(-1)
+    expect(down[down.length - 1]).toBe(1)
+    expect(down.every((oy, i) => i === 0 || oy >= down[i - 1]!)).toBe(true)
+    expect(down).toContain(0)
+  })
+
+  // The pointer about, on its other side: its eyes are on that, bead or none.
+  const other = rained({ busy: true })
+  expect(other.stepUntil(() => other.c.cat.pose() !== 'sit')).toBe(true)
+  expect(other.stepUntil(() => other.c.view().leaf === 2)).toBe(true)
+  const w = other.c.view()
+  other.c.pointer('move', w.x + MIDDLE - w.facing * 20, 1.5)
+  const pointed = watch(other.c, other.ticks, other.step)
+  expect(pointed.beads.length).toBeGreaterThan(5)
+  expect(pointed.held.every(t => t.v.ox === -w.facing)).toBe(true)
+})
+
+test('in the rain it is sleepier: quiet two minutes it sleeps, where under a clear sky or in the snow it takes three; until then it does what that cat does', () => {
+  const asleepAt = (props: Partial<CatProps>, alongside?: ReturnType<typeof aCat>) => {
+    const c = aCat()
+    c.setProps(props)
+    for (let i = 1; i <= 4_000; i++) {
+      c.cat.tick()
+      alongside?.cat.tick()
+      if (c.cat.pose() === 'sleep') return i
+      // Shaking itself dry is taken out of the time it would have sat.
+      if (alongside) expect(c.cat.pose() === 'shed' ? 'sit' : c.cat.pose()).toBe(alongside.cat.pose())
+    }
+    return -1
+  }
+  const clear = asleepAt({})
+  expect(clear).toBeGreaterThanOrEqual(SLEEP_TICKS)
+  expect(clear).toBeLessThan(SLEEP_TICKS + 300)
+  expect(asleepAt({ snow: true })).toBe(clear)
+  // Pose for pose the cat under a clear sky, until it sleeps and that one does not.
+  const rainy = asleepAt({ rain: true }, aCat())
+  expect(rainy).toBeGreaterThanOrEqual(RAIN_SLEEP_TICKS)
+  expect(rainy).toBeLessThan(RAIN_SLEEP_TICKS + 300)
+  expect(rainy).toBeLessThan(clear)
+  // Its leaf is down before it lies down, as before anything else it does.
+  const { c, ticks, stepUntil } = rained()
+  expect(stepUntil(() => c.cat.pose() === 'sleep')).toBe(true)
+  expect(ticks.length).toBe(rainy)
+  const before = ticks.slice(-LEAF_RISE - 2, -1).map(t => t.v.leaf)
+  expect(before.every(leaf => leaf !== 2)).toBe(true)
+  expect(before[before.length - 1]).toBe(0)
+  // Claude at work, it does not sleep, rain or none.
+  const busy = aCat()
+  busy.setProps({ rain: true, busy: true })
+  for (let i = 0; i < 2_600; i++) {
+    busy.cat.tick()
+    expect(busy.cat.pose()).not.toBe('sleep')
+  }
 })
 
 test('under its leaf it gets no wetter: sitting out a long rain it does not shake', () => {

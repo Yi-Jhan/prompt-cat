@@ -47,6 +47,17 @@ export const leafTop = (off: number) => leafMid(off) + leafSpan(off) * (1 - 0.28
 /** How high its near edge, the lower as it is seen, is over the ground there: three lobes of it. */
 export const leafFoot = (off: number) => leafMid(off) - leafSpan(off) * (0.72 + 0.4 * Math.abs(Math.sin(Math.PI * (1.5 * off + 0.25))))
 
+// The same leaf as the cat sleeps in the rain: stuck in the ground by its
+// rump, its stalk standing, and bent over all of the cat, its tip hanging
+// past the cat's head. The leaf it held, the other way round and lower. cx:
+// its middle, from the left of a sleeping cat's frame, the cat facing right;
+// drop: how much lower it is than held up; tipX, tipUp: under its tip.
+export const PLANTED = { cx: 25, drop: 6, tipX: 25 - (LEAF.tipX - LEAF.cx), tipUp: LEAF.tipUp - 6 } as const
+/** How high the planted leaf's top is over the ground, `off` of the way from its middle to an end (-1 its tip, 1 its stalk). */
+export const plantedTop = (off: number) => leafTop(-off) - PLANTED.drop
+/** How high its near edge is over the ground there. */
+export const plantedFoot = (off: number) => leafFoot(-off) - PLANTED.drop
+
 // What each box runs past its size, so boxes that meet leave no gap where
 // their edges are rounded (to 0.001 here, then to the screen's pixels). Kept
 // far under a pixel: a box run half a pixel over, as 0.02 of a cell was,

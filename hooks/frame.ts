@@ -1,4 +1,4 @@
-import { CELL_ASPECT, LEAF, SNOW_FIELD, clamp, leafFoot, leafTop, mergeRuns } from './geometry'
+import { CELL_ASPECT, LEAF, PLANTED, SNOW_FIELD, clamp, leafFoot, leafTop, mergeRuns, plantedFoot, plantedTop } from './geometry'
 import type { Run } from './geometry'
 
 // How the cat looks: its shapes, each pose and prop drawn onto a grid of
@@ -710,8 +710,8 @@ export type View = {
   prints: { x: number; row: 0 | 1; s: number }[]
   /** Snow falling off its head, or in the rain the drops off a wet cat: left edge in columns, bottom in rows, side in sprite pixels. */
   clumps: { x: number; y: number; size: 1 | 2 }[]
-  /** Sitting in the rain, the leaf it holds over itself: 0 none, 1 on its way up or down, 2 up. */
-  leaf: 0 | 1 | 2
+  /** In the rain, its leaf: 0 none; sitting, 1 on its way up or down, 2 up over it; 3 asleep, stuck in the ground and bent over it. */
+  leaf: 0 | 1 | 2 | 3
 }
 
 export const INITIAL_VIEW: View = {
@@ -805,6 +805,35 @@ function leaf(g: Canvas, stage: 1 | 2) {
   ellipse(g, hub[0] + 2.6, hub[1] - 0.2, 4.2, 1.6, 'w', 'g')
   ellipse(g, hub[0] + 1.4, hub[1] - 0.7, 1.1, 0.45, 'H', 'w')
   paws()
+}
+
+// The leaf as the cat sleeps in the rain: stuck in the ground by its rump,
+// the stalk standing with a slight bow in it, and the leaf bent over all of
+// the cat, head and all, its tip hanging past the cat's nose (PLANTED,
+// geometry.ts: the rain ends on it, and runs off its tip). The leaf it held,
+// seen side on: a midrib along it from the stalk, veins off that, and rain
+// beaded on it. It stands still: the cat breathes under it.
+function planted(g: Canvas) {
+  const { cx } = PLANTED
+  const { rx } = LEAF
+  const off = (px: number) => (px - cx) / rx
+  const top = (along: number) => CH - plantedTop(along)
+  const foot = (along: number) => CH - plantedFoot(along)
+  const rib = (along: number): Point => [cx + along * rx, (top(along) + foot(along)) / 2]
+  // The stalk first, up out of the ground: the leaf lies over its top.
+  path(g, bowed([cx + rx + 4.5, CH], [cx + rx + 6.4, CH - 13], [cx + rx + 5.6, CH - 27], rib(0.84)), STALK, 'r')
+  paint(g, [cx - rx, top(0.5) - 3, cx + rx, foot(-0.9) + 2], (px, py) => Math.abs(off(px)) < 1 && py >= top(off(px)) && py <= foot(off(px)), 'g')
+  path(g, [0.9, 0.6, 0.3, 0, -0.3, -0.6, -0.9].map(rib), 0.4, 'r', 'g')
+  // Veins off it toward the tip, to the far edge and to the near, no two
+  // alike: where each leaves the midrib, and how far along it ends.
+  for (const [from, up, down] of [[0.58, 0.22, 0.14], [0.16, 0.16, 0.24], [-0.3, 0.2, 0.12]] as const) {
+    capsule(g, rib(from), [cx + (from - up) * rx, top(from - up)], 0.3, 'r', 'g')
+    capsule(g, rib(from - 0.06), [cx + (from - 0.06 - down) * rx, foot(from - 0.06 - down)], 0.3, 'r', 'g')
+  }
+  // Rain beaded on it.
+  for (const [along, lift] of [[0.42, 0.7], [-0.12, 0.72], [-0.5, 0.66]] as const) {
+    ellipse(g, cx + along * rx, top(along) * lift + foot(along) * (1 - lift), 1.3, 0.75, 'w', 'g')
+  }
 }
 
 function sit({ g, v, ox }: PoseArgs): Point {
@@ -1124,6 +1153,7 @@ function sleep({ g, v }: PoseArgs): Point {
     isTwitching: v.isTwitching,
     isHatted: v.hat, cap: v.cap,
   })
+  if (v.leaf === 3) planted(g)
   return [hx, hy]
 }
 
@@ -1629,7 +1659,7 @@ function compose(v: View): Frame {
   // The frame the pose is drawn for, and the canvas with its margin.
   const w = isHanging ? HANG_W : CW
   const h = isHanging ? HANG_H : CH
-  const over = v.leaf !== 0 ? LEAF_MARGIN : MARGIN
+  const over = v.leaf === 1 || v.leaf === 2 ? LEAF_MARGIN : MARGIN
   const W = w + 2 * MARGIN
   const H = h + over
   const K = RES * SS
