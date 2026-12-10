@@ -6,11 +6,15 @@ import type { View } from '../hooks/frame'
 import { CAP_STAGES, CW } from '../hooks/frame'
 import { LEAF, LEAF_DIP, PH, PLANTED, PW, tipDip } from '../hooks/geometry'
 import {
+  BAT_EARLY,
+  BAT_FIRST,
+  BAT_RISE,
   CAP_AT,
   CAP_HOLD,
   DRIP_EVERY,
   DRIP_OUT,
   LEAF_AFTER,
+  LEAF_BAT,
   LEAF_BEAD,
   LEAF_DRIP,
   LEAF_RISE,
@@ -832,10 +836,12 @@ test('under its leaf it watches one drop in three, the first of them the first: 
   expect(beads.length).toBeGreaterThan(5)
   const [small] = LEAF_BEAD
   beads.slice(0, 6).forEach((b, k) => {
-    const gathering = held.slice(b, b + small)
+    // Batted, it hangs the less long.
+    const hangs = small - (k % LEAF_BAT === BAT_FIRST ? BAT_EARLY : 0)
+    const gathering = held.slice(b, b + hangs)
     // Then it falls: for as long as it is in the air.
     const falling: typeof held = []
-    for (let i = b + small + 1; i < held.length && atTip(held[i]!).some(d => !isHung(d)); i++) falling.push(held[i]!)
+    for (let i = b + hangs + 1; i < held.length && atTip(held[i]!).some(d => !isHung(d)); i++) falling.push(held[i]!)
     expect(falling.length).toBeGreaterThan(4)
     if (k % LEAF_WATCH !== 0) {
       // Not this one: its eyes where they are with Claude at work, up on the conversation.
@@ -899,6 +905,49 @@ test('in the rain it is sleepier: quiet two minutes it sleeps, where under a cle
     busy.cat.tick()
     expect(busy.cat.pose()).not.toBe('sleep')
   }
+})
+
+test('one drop in six, the fourth the first, it bats: a paw up to the bead as it gathers, at it, and the drop falls sooner for it; no paw up at any other, and the leaf is up the while', () => {
+  const { c, ticks, step, stepUntil } = rained({ busy: true })
+  expect(stepUntil(() => c.cat.pose() !== 'sit')).toBe(true)
+  expect(stepUntil(() => c.view().leaf === 2)).toBe(true)
+  const v = c.view()
+  const tip = v.x + (v.facing === 1 ? LEAF.tipX : CW - LEAF.tipX) * PW
+  const from = ticks.length
+  step(LEAF_DRIP * 8)
+  const held = ticks.slice(from)
+  expect(held.every(t => t.pose === 'sit' && t.v.leaf === 2)).toBe(true)
+  // The bead under the tip, tick by tick, and where each begins to gather.
+  const hung = held.map(t => t.v.clumps.some(d => Math.abs(d.x + (d.size * PW) / 2 - tip) < PW && Math.abs(d.y - (LEAF.tipUp - d.size) * PH) < 0.005))
+  const beads = hung.flatMap((is, i) => (is && i > 0 && !hung[i - 1] ? [i] : []))
+  expect(beads.length).toBeGreaterThan(BAT_FIRST + 2)
+  const [small] = LEAF_BEAD
+  const up = Array.from({ length: BAT_RISE }, () => 1)
+  beads.slice(0, BAT_FIRST + 3).forEach((b, k) => {
+    const isBat = k % LEAF_BAT === BAT_FIRST
+    let hangs = 0
+    while (hung[b + hangs]) hangs++
+    const paw = held.slice(b, b + small + 6).map(t => t.v.bat)
+    if (!isBat) {
+      // As long as it gathers, and the tick it is let go, from where it hung.
+      expect(hangs).toBe(small + 1)
+      expect(paw.every(bat => bat === 0)).toBe(true)
+      return
+    }
+    // Sooner off the leaf, and the next one gathers that much sooner after it.
+    expect(hangs).toBe(small + 1 - BAT_EARLY)
+    expect(beads[k + 1]! - b).toBe(LEAF_DRIP - BAT_EARLY)
+    // On its way up as the bead gathers, at it, up yet as the drop is let go, and down.
+    expect(paw.slice(0, BAT_RISE * 2 + 3)).toEqual([...up, 2, 2, ...up, 0])
+    expect(held[b + BAT_RISE]!.v.bat).toBe(2)
+    expect(hung[b + BAT_RISE]).toBe(true)
+    expect(hung[b + BAT_RISE + 2]).toBe(false)
+    // Its eyes on that one: it is one it watches.
+    expect(held.slice(b, b + hangs - 1).every(t => t.v.ox === v.facing && t.v.oy === -1)).toBe(true)
+  })
+  expect(beads[1]! - beads[0]!).toBe(LEAF_DRIP)
+  expect(BAT_FIRST % LEAF_WATCH).toBe(0)
+  expect(LEAF_BAT % LEAF_WATCH).toBe(0)
 })
 
 test('held up, rain pools on the leaf, more of it sit after sit; brimming, the cat tips the leaf and pours it off the tip in the time it sits, looking up at it, and says how far the leaf is tipped', () => {

@@ -623,6 +623,30 @@ test('the rain pooled on the leaf is more by stages; tipped to pour, the leaf is
   expect(cells(held({ pool: 0, pour: 1 }), 'w').length).toBeLessThanOrEqual(water[0]! + 2)
 })
 
+test('batting at the bead, the paw that held the stalk is up on the low side of the leaf: part way, and then under the tip, where the bead hangs; the frame no bigger than the engine draws', () => {
+  const held = (over: Partial<View>) => frameOf({ ...INITIAL_VIEW, leaf: 2, headDy: 2, ...over }, false)
+  type Frame = ReturnType<typeof held>
+  const at = (f: Frame, x: number, up: number) => f.g[f.g.length - 1 - Math.floor(up * f.res)]?.[Math.floor((x - f.dx) * f.res)]
+  // Just under where the bead hangs, full: nothing there with no paw up, or with it part way.
+  const under: [number, number] = [LEAF.tipX, LEAF.tipUp - 4.5]
+  expect(at(held({}), ...under) == null).toBe(true)
+  expect(at(held({ bat: 1 }), ...under) == null).toBe(true)
+  expect(at(held({ bat: 2 }), ...under)).toBe('B')
+  // Clear of the leaf, and of the bead: the paw is under it, not through it.
+  expect(at(held({ bat: 2 }), LEAF.tipX, LEAF.tipUp - 1.5) == null).toBe(true)
+  // Part way, it is lower and nearer the cat.
+  const part: [number, number] = [LEAF.tipX - 3, LEAF.tipUp - 13.5]
+  expect(at(held({ bat: 1 }), ...part)).toBe('B')
+  expect(at(held({}), ...part)).not.toBe('B')
+  expect(at(held({ bat: 2 }), ...part)).not.toBe('B')
+  // The leaf is as it was.
+  const green = (f: Frame) => f.g.flat().filter(c => c === 'g').length
+  expect(green(held({ bat: 2 }))).toBe(green(held({})))
+  for (const bat of [1, 2] as const) {
+    for (const hat of [false, true]) expect(boxesWithin(held({ bat, hat, pool: 3 }), Infinity).length).toBeLessThanOrEqual(TREE_BOXES - 12)
+  }
+})
+
 test('on its way up the leaf is held out to the side, standing, and no higher than when it is up', () => {
   const rising = leafOf({ leaf: 1, headDy: 0 })
   const up = leafOf({ leaf: 2 })

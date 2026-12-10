@@ -716,6 +716,8 @@ export type View = {
   pool: 0 | 1 | 2 | 3
   /** Tipping the leaf to pour that off: 0 not, 1 on its way over or back, 2 over. */
   pour: 0 | 1 | 2
+  /** A paw up to the bead under the leaf's tip: 0 not, 1 on its way up or down, 2 at it. */
+  bat: 0 | 1 | 2
 }
 
 export const INITIAL_VIEW: View = {
@@ -756,6 +758,7 @@ export const INITIAL_VIEW: View = {
   leaf: 0,
   pool: 0,
   pour: 0,
+  bat: 0,
 }
 
 // ---------------------------------------------------------------------------
@@ -771,6 +774,10 @@ const VEINS: readonly (readonly [number, 1 | -1])[] = [[-0.97, 1], [0.97, -1], [
 
 // Half the stalk's thickness (sprite pixels).
 const STALK = 1
+// The paw up to the bead under the leaf's tip: from the shoulder, to where
+// it is on its way, and to where it is at the bead.
+const BAT_FROM: Point = [33.5, 30.5]
+const BAT_TO: readonly Point[] = [[41.5, 21.5], [44.4, 12.2]]
 // The rain pooled on the leaf, by how much there is: half its width and half
 // its height as it is seen.
 const POOLS: readonly (readonly [number, number])[] = [[1.5, 0.7], [2.8, 1.1], [4.2, 1.6], [5.6, 2]]
@@ -785,11 +792,14 @@ const POOLS: readonly (readonly [number, number])[] = [[1.5, 0.7], [2.8, 1.1], [
 // edge beside its head. No rim round it: it is not black. Drawn once the
 // head is, hat and all: where they meet, the leaf and its stalk are over the
 // hat.
-function leaf(g: Canvas, stage: 1 | 2, pool: number, pour: number) {
+function leaf(g: Canvas, stage: 1 | 2, pool: number, pour: number, bat: number) {
   // The paws that hold it, the near one over the stalk and the far one under.
+  // Batting at the bead under the leaf's tip, the near one is let go of the
+  // stalk and up on that side, past the head: part way, or at the bead.
   const paws = () => {
-    limb(g, [27.5, 33.5], [22.6, 30.6], 2)
+    if (bat === 0) limb(g, [27.5, 33.5], [22.6, 30.6], 2)
     limb(g, [23.5, 33.5], [19.2, 28.8], 2.1)
+    if (bat !== 0) limb(g, BAT_FROM, BAT_TO[bat - 1] ?? BAT_TO[0]!, 2, 0.3)
   }
   if (stage === 1) {
     path(g, bowed([20.8, 33.5], [16, 28], [13.4, 21], [12.8, 14.5]), STALK, 'r')
@@ -893,7 +903,7 @@ function sit({ g, v, ox }: PoseArgs): Point {
       limb(g, [21.5, 29], [15.5 + v.pawT * 1.5, 20.5], 2.1)
       break
     default:
-      if (v.leaf === 1 || v.leaf === 2) leaf(g, v.leaf, v.pool, v.pour)
+      if (v.leaf === 1 || v.leaf === 2) leaf(g, v.leaf, v.pool, v.pour, v.bat)
       break
   }
   return [hx, hy]

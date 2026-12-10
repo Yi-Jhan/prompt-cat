@@ -378,6 +378,14 @@ export const LEAF_BEAD = [6, 3] as const
 // Under its leaf it watches one drop in so many, the first of them the
 // first: its eyes on the bead as it gathers, and after it as it falls.
 export const LEAF_WATCH = 3
+// And one drop in so many, the fourth the first, it bats: a paw up to the
+// bead as it gathers, at it, and the drop falls so much sooner for it. The
+// paw is this long on its way up, and as long on its way down; at the bead
+// a tick, and up yet for the tick the drop is let go.
+export const LEAF_BAT = 6
+export const BAT_FIRST = 3
+export const BAT_EARLY = 3
+export const BAT_RISE = 2
 // Held up, rain pools on the leaf: more of it, held up so long in all, sit
 // after sit; and brimming, it is poured off when held up this long.
 export const POOL_AT = [60, 130, 200] as const
@@ -742,6 +750,16 @@ export function createCat(env: CatEnv): Cat {
   // Asleep in the rain, the leaf is stuck in the ground by it, bent over it.
   const isCovered = () => sim.pose === 'sleep' && isRainy()
   const poolStage = () => POOL_AT.filter(t => poolT >= t).length as 0 | 1 | 2 | 3
+  // Whether the nth drop off the leaf, since it was taken up, is one it bats.
+  const isBatted = (n: number) => n >= 0 && n % LEAF_BAT === BAT_FIRST
+  // The paw at the bead: on its way up as the bead gathers, at it the tick
+  // before the drop is let go and the tick it is, and on its way down after.
+  const batStage = (): 0 | 1 | 2 => {
+    const touch = LEAF_DRIP - BAT_EARLY - 1
+    if (isBatted(leafDrips) && dripT >= touch - BAT_RISE) return dripT >= touch ? 2 : 1
+    if (isBatted(leafDrips - 1) && dripT <= BAT_RISE) return dripT === 0 ? 2 : 1
+    return 0
+  }
   // Tipping the leaf: on its way over, over, on its way back.
   const pourStage = (): 0 | 1 | 2 => (pourT < 0 ? 0 : pourT < POUR_OVER || pourT >= POUR_OVER + POUR_HOLD ? 1 : 2)
   const shelter = () => {
@@ -780,13 +798,16 @@ export function createCat(env: CatEnv): Cat {
         return
       }
       poolT++
-      if (++dripT < LEAF_DRIP) return
+      // Batted, the drop is off the leaf sooner.
+      const isBat = isBatted(leafDrips)
+      if (++dripT < LEAF_DRIP - (isBat ? BAT_EARLY : 0)) return
       dripT = 0
       leafDrips++
       // From where the bead hung, full, under the leaf's corner.
       drop(0)
-      // Brimming, and time yet to sit: it tips the leaf, once that drop is off it.
-      if (poolT >= POOL_FULL && sitLeft() > POUR_TICKS + LEAF_RISE + 2) pourT = 0
+      // Brimming, and time yet to sit: it tips the leaf, once that drop is
+      // off it. Not with a paw up at it: the next drop will do.
+      if (!isBat && poolT >= POOL_FULL && sitLeft() > POUR_TICKS + LEAF_RISE + 2) pourT = 0
       return
     }
     // Under the leaf stuck in the ground over it, it gets no wetter either,
@@ -1775,7 +1796,8 @@ export function createCat(env: CatEnv): Cat {
       // In the rain, under its leaf, ducked a little; and at the leaf's low
       // corner the drop that is gathering to fall, hung under it. The rain
       // pools on the leaf, and brimming, the cat tips the leaf and pours it
-      // off the tip: in the time it sits, none of its own. One drop
+      // off the tip: in the time it sits, none of its own. One drop in so
+      // many it bats, a paw up to the bead, and that one falls sooner. One drop
       // in so many it watches, unless it is watching the pointer: up at the
       // bead as it gathers, on the leaf's low side, and after it as it falls.
       view: v => {
@@ -1803,7 +1825,7 @@ export function createCat(env: CatEnv): Cat {
                   ? 1
                   : 0
               : null
-        const watching = gaze === null ? held : { ...held, ox: v.facing, oy: gaze }
+        const watching = { ...(gaze === null ? held : { ...held, ox: v.facing, oy: gaze }), bat: batStage() }
         if (!isBead) return watching
         const size = dripT < LEAF_DRIP - LEAF_BEAD[1] ? 1 : 2
         return { ...watching, clumps: [...v.clumps, { x: round(tip - (size * PW) / 2), y: round((LEAF.tipUp - size) * PH), size }] }
