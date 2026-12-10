@@ -1165,17 +1165,17 @@ function pin({ g, v, ox }: PoseArgs): Point {
 // profile, chin tucked, eyes shut.
 function stretch({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
-  path(g, [[8, 12], [5.5, 6.5], [8, 2.4], [12.5 + p, 1.8], [16 + p, 3.8]], 1.7, 'B')
-  capsule(g, [14, 21], [15.5, 39.2], 2, 'B')
-  capsule(g, [26, 36.8], [48, 39], 1.8, 'B')
-  ellipse(g, 10.5, 16.5, 7.2, 6.8, 'B')
-  capsule(g, [11.5, 18], [27, 31], 5.3, 'B')
-  ellipse(g, 27.5, 32.8, 5.8, 4.8, 'B')
-  limb(g, [9.5, 21], [10.5, 39.2], 2)
-  const hx = 34.5
-  const hy = 28.2
-  head(g, { cx: hx, cy: hy, s: 0.85, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true, isHatted: v.hat, cap: v.cap })
-  limb(g, [27, 36], [51.5, 38.5], 1.8)
+  path(g, [[10, 16.5], [7.5, 11], [10, 6.9], [14.5 + p, 6.3], [18 + p, 8.3]], 1.7, 'B')
+  capsule(g, [16, 26], [17, 39.2], 1.9, 'B')
+  capsule(g, [26.5, 37], [48, 39], 1.8, 'B')
+  ellipse(g, 12.5, 21.3, 7, 6.6, 'B')
+  capsule(g, [13.5, 22.5], [26.5, 32], 6, 'B')
+  ellipse(g, 27, 33, 5.8, 5, 'B')
+  limb(g, [11, 26], [11.5, 39.2], 1.9)
+  const hx = 35
+  const hy = 27.6
+  head(g, { cx: hx, cy: hy, s: 1, turn: 0, tilt: 0.18, eyes: 'closed', ox, oy: v.oy, isSeamed: true, isProfile: true, isHatted: v.hat, cap: v.cap })
+  limb(g, [27.5, 36.2], [51.5, 38.6], 1.8)
   return [hx, hy]
 }
 
