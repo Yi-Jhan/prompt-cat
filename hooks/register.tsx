@@ -3,6 +3,7 @@ import type { Register, Timer } from 'claude-code'
 
 import { LEASE_MS, REGION_ROWS, idleOf, rowsOf } from './region'
 import type { CatProps, SnowProps } from './props'
+import { tallyOf, workOf } from './work'
 
 const LONG_TURN_MS = 10_000
 
@@ -27,7 +28,7 @@ const TERRAINS = 2_000_000_000
 
 // The month (1 to 12, UTC) of a time in milliseconds since the epoch, by
 // arithmetic on the day count: the proleptic Gregorian calendar.
-const monthOf =(ms: number): number => {
+const monthOf = (ms: number): number => {
   const z = Math.floor(ms / DAY_MS) + 719468
   const era = Math.floor(z / 146097)
   const doe = z - era * 146097
@@ -36,12 +37,6 @@ const monthOf =(ms: number): number => {
   const mp = Math.floor((5 * doy + 2) / 153)
   return mp < 10 ? mp + 3 : mp - 9
 }
-
-// Tools that change things: the cat types at its laptop while they run.
-const TYPING_TOOLS = new Set(['Edit', 'Write', 'NotebookEdit', 'Bash'])
-// A command that runs a project's tests.
-const TEST_COMMAND =
-  /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|ng\s+test\b|vitest\b|jest\b|pytest\b|go\s+test\b|cargo\s+test\b|dotnet\s+test\b|mvn\b[^\n|;&]*\btest\b|gradlew?\b[^\n|;&]*\btest\b|claude\s+plugin\s+test\b)/
 
 export const register: Register = on => {
   // The lease on a taller region. held: the rows last written, so an ask for
@@ -76,20 +71,18 @@ export const register: Register = on => {
   // answers as it would. Subagents' calls are left alone.
   on('tool.call', async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
-    const isTyping = TYPING_TOOLS.has(e.tool)
-    const isTest = e.tool === 'Bash' && TEST_COMMAND.test(e.command)
-    if (isTyping) await update($, typing, n => n + 1)
+    const work = workOf(e.tool, e.tool === 'Bash' || e.tool === 'PowerShell' ? e.command : undefined)
+    if (work.isTyping) await update($, typing, n => n + 1)
     try {
       const result = await next(e)
-      if (isTest && result.deny === undefined) {
-        if (result.isError) await update($, fail, n => n + 1)
-        else await update($, pass, n => n + 1)
-      } else if (result.isError) {
-        await update($, oops, n => n + 1)
-      }
+      const tally = tallyOf(work, result)
+      // Each count by name: the scan reads which state a write reaches.
+      if (tally === 'pass') await update($, pass, n => n + 1)
+      else if (tally === 'fail') await update($, fail, n => n + 1)
+      else if (tally === 'oops') await update($, oops, n => n + 1)
       return result
     } finally {
-      if (isTyping) await update($, typing, n => Math.max(0, n - 1))
+      if (work.isTyping) await update($, typing, n => Math.max(0, n - 1))
     }
   })
 
