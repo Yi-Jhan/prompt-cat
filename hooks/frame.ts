@@ -68,7 +68,7 @@ export type Code =
   | 'C'
   | 'S'
   | 'A'
-export type Grid = (Code | null)[][]
+type Grid = (Code | null)[][]
 export type Point = readonly [number, number]
 
 // Black silhouette, a light rim and seams so it reads on a dark theme.
@@ -108,8 +108,18 @@ export const COLORS: Record<Code, string> = {
 // Rasterising shapes onto a grid (pixel centres sampled).
 // ---------------------------------------------------------------------------
 
-export function grid(w: number, h: number): Grid {
+function grid(w: number, h: number): Grid {
   return Array.from({ length: h }, () => Array<Code | null>(w).fill(null))
+}
+
+// A grid shapes are drawn on, with how many of its pixels make one unit of
+// the shapes' measure: shapes are measured in sprite pixels whatever grid
+// they land on. Only a canvas takes shapes, so none lands on a grid at a
+// scale it was not made for.
+type Canvas = Grid & { readonly k: number }
+
+function canvas(w: number, h: number, k: number): Canvas {
+  return Object.assign(grid(w, h), { k })
 }
 
 // The cat is drawn finer than its shapes are measured: each sprite pixel of
@@ -118,27 +128,24 @@ export function grid(w: number, h: number): Grid {
 // screen pixel, or the screen drops some and the two eyes come out unlike:
 // a sprite pixel is about 1.5 screen pixels in the desktop app, so 1.5.
 export const RES = 1.5
-// Grid pixels per shape unit while shapes are drawn: RES inside compose,
-// 1 for everything else (the ball, dust, the big face).
-export let scale = 1
 
 export function at(g: Grid, x: number, y: number): Code | null {
   return g[y]?.[x] ?? null
 }
 
-export function put(g: Grid, x: number, y: number, c: Code) {
+function put(g: Grid, x: number, y: number, c: Code) {
   const row = g[y]
   if (row && x >= 0 && x < row.length) row[x] = c
 }
 
-export function paint(
-  g: Grid,
+function paint(
+  g: Canvas,
   box: readonly [number, number, number, number],
   isInside: (px: number, py: number) => boolean,
   c: Code,
   only?: Code,
 ) {
-  const k = scale
+  const k = g.k
   const w = g[0]?.length ?? 0
   const y1 = Math.min(g.length - 1, Math.ceil(box[3] * k))
   const x1 = Math.min(w - 1, Math.ceil(box[2] * k))
@@ -150,7 +157,7 @@ export function paint(
   }
 }
 
-export function ellipse(g: Grid, cx: number, cy: number, rx: number, ry: number, c: Code, only?: Code) {
+function ellipse(g: Canvas, cx: number, cy: number, rx: number, ry: number, c: Code, only?: Code) {
   paint(
     g,
     [cx - rx, cy - ry, cx + rx, cy + ry],
@@ -160,7 +167,7 @@ export function ellipse(g: Grid, cx: number, cy: number, rx: number, ry: number,
   )
 }
 
-export function segmentDistance(px: number, py: number, a: Point, b: Point): number {
+function segmentDistance(px: number, py: number, a: Point, b: Point): number {
   const dx = b[0] - a[0]
   const dy = b[1] - a[1]
   const len2 = dx * dx + dy * dy
@@ -168,7 +175,7 @@ export function segmentDistance(px: number, py: number, a: Point, b: Point): num
   return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
 }
 
-export function capsule(g: Grid, a: Point, b: Point, r: number, c: Code, only?: Code) {
+function capsule(g: Canvas, a: Point, b: Point, r: number, c: Code, only?: Code) {
   paint(
     g,
     [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r],
@@ -178,11 +185,11 @@ export function capsule(g: Grid, a: Point, b: Point, r: number, c: Code, only?: 
   )
 }
 
-export function path(g: Grid, points: readonly Point[], r: number, c: Code, only?: Code) {
+function path(g: Canvas, points: readonly Point[], r: number, c: Code, only?: Code) {
   for (let i = 1; i < points.length; i++) capsule(g, points[i - 1]!, points[i]!, r, c, only)
 }
 
-export function triangle(g: Grid, a: Point, b: Point, c: Point, code: Code) {
+function triangle(g: Canvas, a: Point, b: Point, c: Point, code: Code) {
   const side = (p: Point, q: Point, r: Point) => (p[0] - r[0]) * (q[1] - r[1]) - (q[0] - r[0]) * (p[1] - r[1])
   paint(
     g,
@@ -200,12 +207,12 @@ export function triangle(g: Grid, a: Point, b: Point, c: Point, code: Code) {
 
 // How much of a limb, from its root, gets no seam: the limb grows out of the
 // body there, with no line closing it off.
-export const LIMB_OPEN = 0.5
+const LIMB_OPEN = 0.5
 
 // A leg or paw in front of black: a light seam where it crosses black away
 // from its root (a, the end on the body), then the limb itself.
 // open: the part of the limb from a, 0..1, left without a seam.
-export function limb(g: Grid, a: Point, b: Point, r: number, open = LIMB_OPEN) {
+function limb(g: Canvas, a: Point, b: Point, r: number, open = LIMB_OPEN) {
   const dx = b[0] - a[0]
   const dy = b[1] - a[1]
   const len2 = dx * dx + dy * dy
@@ -223,20 +230,20 @@ export function limb(g: Grid, a: Point, b: Point, r: number, open = LIMB_OPEN) {
   capsule(g, a, b, r, 'B')
 }
 
-export function pad(g: Grid, cx: number, cy: number, rx: number, ry: number) {
+function pad(g: Canvas, cx: number, cy: number, rx: number, ry: number) {
   ellipse(g, cx, cy, rx + 0.9, ry + 0.9, 'L', 'B')
   ellipse(g, cx, cy, rx, ry, 'B')
 }
 
-export function seam(g: Grid, points: readonly Point[]) {
+function seam(g: Canvas, points: readonly Point[]) {
   path(g, points, 0.55, 'L', 'B')
 }
 
-export const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C'])
+const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C'])
 
 // The light rim: every empty pixel touching the drawing, `width` pixels
 // thick (a finer grid needs more of them for the same rim).
-export function rim(g: Grid, width = 1) {
+function rim(g: Grid, width = 1) {
   const h = g.length
   const w = g[0]?.length ?? 0
   for (let pass = 0; pass < width; pass++) {
@@ -257,9 +264,9 @@ export function rim(g: Grid, width = 1) {
 // ---------------------------------------------------------------------------
 
 // shock: wide, with a pinprick pupil.
-export type Eyes = 'open' | 'blink' | 'happy' | 'closed' | 'shock'
+type Eyes = 'open' | 'blink' | 'happy' | 'closed' | 'shock'
 
-export type HeadSpec = {
+type HeadSpec = {
   cx: number
   cy: number
   s: number
@@ -287,7 +294,7 @@ export type HeadSpec = {
 }
 
 // Turns a point about (cx, cy) by angle (radians, clockwise on screen).
-export function turnAbout(p: Point, cx: number, cy: number, angle: number): Point {
+function turnAbout(p: Point, cx: number, cy: number, angle: number): Point {
   if (!angle) return p
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
@@ -297,7 +304,7 @@ export function turnAbout(p: Point, cx: number, cy: number, angle: number): Poin
 }
 
 // An ellipse turned by angle (radians, clockwise on screen).
-export function tiltedEllipse(g: Grid, cx: number, cy: number, rx: number, ry: number, angle: number, c: Code, only?: Code) {
+function tiltedEllipse(g: Canvas, cx: number, cy: number, rx: number, ry: number, angle: number, c: Code, only?: Code) {
   if (!angle) return ellipse(g, cx, cy, rx, ry, c, only)
   const cos = Math.cos(angle)
   const sin = Math.sin(angle)
@@ -316,9 +323,9 @@ export function tiltedEllipse(g: Grid, cx: number, cy: number, rx: number, ry: n
 }
 
 // Eye size against the head: 1 is the original, lower is smaller.
-export const EYE_SCALE = 0.8
+const EYE_SCALE = 0.8
 
-export function eye(g: Grid, ex: number, ey: number, rx: number, ry: number, h: HeadSpec) {
+function eye(g: Canvas, ex: number, ey: number, rx: number, ry: number, h: HeadSpec) {
   const s = h.s * EYE_SCALE
   if (h.eyes === 'shock') {
     ellipse(g, ex, ey, rx * 1.08, ry * 1.08, 'W')
@@ -348,14 +355,14 @@ export function eye(g: Grid, ex: number, ey: number, rx: number, ry: number, h: 
 }
 
 // The inner ear's size against the ear: lower leaves a wider black edge.
-export const EAR_INNER = 0.55
+const EAR_INNER = 0.55
 // How far a startled ear turns out (radians): about 60°.
-export const EAR_FLAT_ANGLE = Math.PI / 3
+const EAR_FLAT_ANGLE = Math.PI / 3
 
 // The head side on, facing the sprite's right: the far ear peeking out ahead
 // of the near one, a round skull with a short muzzle, one eye, the nose at
 // the muzzle's tip.
-export function profileHead(g: Grid, h: HeadSpec) {
+function profileHead(g: Canvas, h: HeadSpec) {
   const { cx, cy, s } = h
   const tilt = h.tilt ?? 0
   const at = (dx: number, dy: number): Point => turnAbout([cx + dx * s, cy + dy * s], cx, cy, tilt)
@@ -385,7 +392,7 @@ export function profileHead(g: Grid, h: HeadSpec) {
   ellipse(g, nx, ny, Math.max(0.7, 0.9 * s), Math.max(0.5, 0.6 * s), 'N')
 }
 
-export function head(g: Grid, h: HeadSpec) {
+function head(g: Canvas, h: HeadSpec) {
   if (h.isProfile) return profileHead(g, h)
   const { cx, cy, s } = h
   const up = h.isFlipped ? -1 : 1
@@ -463,7 +470,7 @@ export type Kind =
   | 'hang'
   | 'fall'
   | 'land'
-export type Paw = 'none' | 'lick' | 'wave' | 'bat'
+type Paw = 'none' | 'lick' | 'wave' | 'bat'
 
 export type View = {
   x: number
@@ -548,9 +555,9 @@ export const INITIAL_VIEW: View = {
 // Poses, drawn facing right; each returns where its head's centre is.
 // ---------------------------------------------------------------------------
 
-export type PoseArgs = { g: Grid; v: View; ox: number }
+type PoseArgs = { g: Canvas; v: View; ox: number }
 
-export function sit({ g, v, ox }: PoseArgs): Point {
+function sit({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   // Licking, the head turns side on toward the sprite's right, so the tail
   // curls round the other side, out of the way of the paw and tongue.
@@ -589,15 +596,15 @@ export function sit({ g, v, ox }: PoseArgs): Point {
   return [hx, hy]
 }
 
-export const WALK = [
+const WALK = [
   [-2, 2, 2, -2],
   [0, 0, 0, 0],
   [2, -2, -2, 2],
   [0, 0, 0, 0],
 ]
-export const LEG_X = [14, 20, 29, 35]
+const LEG_X = [14, 20, 29, 35]
 
-export function side({ g, v, ox }: PoseArgs): Point {
+function side({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   path(g, [[13, 25], [8, 22.5], [6, 17.5], [7 + p, 12.5], [10 + p * 1.5, 10]], 1.7, 'B')
   const off = WALK[v.legs % 4] ?? WALK[1]!
@@ -622,7 +629,7 @@ export function side({ g, v, ox }: PoseArgs): Point {
 //   3 landing:  fore feet slam down, body squashes, hind legs swing in
 // Body is its centre and radii; feet are [hind far, hind near, fore far,
 // fore near]; headY is the head's centre; tail is the tip's [x, y].
-export type Gallop = {
+type Gallop = {
   body: [number, number, number, number]
   feet: [Point, Point, Point, Point]
   headY: number
@@ -635,7 +642,7 @@ export const GALLOP: Gallop[] = [
   { body: [26, 28, 12.5, 6.8], feet: [[15, 32], [18, 34], [38, 39.2], [41, 39.2]], headY: 19, tail: [3, 14] },
 ]
 
-export function run({ g, v, ox }: PoseArgs): Point {
+function run({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   const {
     body: [cx, cy, rx, ry],
@@ -661,7 +668,7 @@ export function run({ g, v, ox }: PoseArgs): Point {
   return [hx, hy]
 }
 
-export function yarn({ g, v, ox }: PoseArgs): Point {
+function yarn({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   path(g, [[12, 27], [7, 25], [5, 20], [6 + p, 15.5], [9 + p, 13]], 1.7, 'B')
   capsule(g, [15, 31], [14, 39.2], 1.9, 'B')
@@ -678,8 +685,8 @@ export function yarn({ g, v, ox }: PoseArgs): Point {
 }
 
 // A filled box, by pixel centres.
-export function box(g: Grid, x0: number, y0: number, x1: number, y1: number, c: Code) {
-  const k = scale
+function box(g: Canvas, x0: number, y0: number, x1: number, y1: number, c: Code) {
+  const k = g.k
   for (let y = Math.ceil(y0 * k - 0.5); y + 0.5 <= y1 * k; y++) {
     for (let x = Math.ceil(x0 * k - 0.5); x + 0.5 <= x1 * k; x++) put(g, x, y, c)
   }
@@ -688,7 +695,7 @@ export function box(g: Grid, x0: number, y0: number, x1: number, y1: number, c: 
 // At the laptop: sitting square to it, head down at the screen, the lid's
 // back toward us with the screen's glow along its top, paws on the keys
 // taking turns (pawT); the glow flickers (legs).
-export function laptop({ g, v, ox }: PoseArgs): Point {
+function laptop({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   path(g, [[34, 38], [40, 36.5], [43.5, 32], [43.5 + p, 27], [41.5 + p * 2, 23.5]], 1.7, 'B')
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
@@ -710,7 +717,7 @@ export function laptop({ g, v, ox }: PoseArgs): Point {
 }
 
 // From behind, for the turn in a happy spin: no face, the tail up its back.
-export function back({ g, v }: PoseArgs): Point {
+function back({ g, v }: PoseArgs): Point {
   const p = v.tail
   ellipse(g, 27, 31.5, 9.6, 9.8, 'B')
   const tail: Point[] = [[27, 39], [31, 38.2], [34, 34.5], [34.5 + p, 29.5], [33 + p * 1.5, 26]]
@@ -721,9 +728,9 @@ export function back({ g, v }: PoseArgs): Point {
 }
 
 // Fur on end: spikes stand out all round the silhouette.
-// On a finer grid (k > 1) the fur is fine strands instead: see fineFur.
-export function puff(g: Grid, k = 1) {
-  if (k > 1) return fineFur(g, k)
+// On a finer canvas (k > 1) the fur is fine strands instead: see fineFur.
+function puff(g: Canvas) {
+  if (g.k > 1) return fineFur(g)
   const first: Point[] = []
   g.forEach((row, y) =>
     row.forEach((c, x) => {
@@ -744,14 +751,15 @@ export function puff(g: Grid, k = 1) {
 
 // How far a strand of fur stands out, in sprite pixels: the shortest, and
 // how much longer the longest may be.
-export const FUR_LENGTH = 1.6
-export const FUR_SPREAD = 1.2
+const FUR_LENGTH = 1.6
+const FUR_SPREAD = 1.2
 // About one strand in this many grid pixels along the outline.
-export const FUR_EVERY = 8
+const FUR_EVERY = 8
 
-// Fur on a grid of k pixels per sprite pixel: thin strands standing straight
-// out from the outline, of uneven length.
-export function fineFur(g: Grid, k: number) {
+// Fur on a canvas of more than one pixel per sprite pixel: thin strands
+// standing straight out from the outline, of uneven length.
+function fineFur(g: Canvas) {
+  const k = g.k
   const strands: { x: number; y: number; nx: number; ny: number; len: number }[] = []
   g.forEach((row, y) =>
     row.forEach((c, x) => {
@@ -794,7 +802,7 @@ export function fineFur(g: Grid, k: number) {
 
 // Stalking: chest and fore legs flat on the ground, rump up and wiggling
 // (pawT shifts it), the tail's tip twitching (tail).
-export function crouch({ g, v, ox }: PoseArgs): Point {
+function crouch({ g, v, ox }: PoseArgs): Point {
   const w = v.pawT
   const tip = v.tail
   path(g, [[10 + w, 27], [5 + w, 24], [3 + w, 19.5], [4.5 + w + tip, 15.5]], 1.6, 'B')
@@ -811,7 +819,7 @@ export function crouch({ g, v, ox }: PoseArgs): Point {
 }
 
 // Pinned it: low, both fore paws together on the spot, looking down at them.
-export function pin({ g, v, ox }: PoseArgs): Point {
+function pin({ g, v, ox }: PoseArgs): Point {
   const tip = v.tail
   path(g, [[10, 31], [5, 30], [2.5, 27], [3 + tip, 23]], 1.6, 'B')
   capsule(g, [12, 33], [11, 39.2], 2, 'B')
@@ -829,7 +837,7 @@ export function pin({ g, v, ox }: PoseArgs): Point {
 // The bow: rump high on straight hind legs, the back sloping down to a chest
 // near the ground, fore legs flat out in front, the head low over them in
 // profile, chin tucked, eyes shut.
-export function stretch({ g, v, ox }: PoseArgs): Point {
+function stretch({ g, v, ox }: PoseArgs): Point {
   const p = v.tail
   path(g, [[8, 12], [5.5, 6.5], [8, 2.4], [12.5 + p, 1.8], [16 + p, 3.8]], 1.7, 'B')
   capsule(g, [14, 21], [15.5, 39.2], 2, 'B')
@@ -845,7 +853,7 @@ export function stretch({ g, v, ox }: PoseArgs): Point {
   return [hx, hy]
 }
 
-export function sleep({ g, v }: PoseArgs): Point {
+function sleep({ g, v }: PoseArgs): Point {
   const b = v.breath
   ellipse(g, 31, 31.5 - b * 0.4, 16, 8.5 + b * 0.5, 'B')
   seam(g, [[46, 32.5], [42.5, 36.8], [35, 39], [26, 38.8]])
@@ -866,7 +874,7 @@ export function sleep({ g, v }: PoseArgs): Point {
   return [hx, hy]
 }
 
-export function peek({ g, v, ox }: PoseArgs): Point {
+function peek({ g, v, ox }: PoseArgs): Point {
   const hx = 27
   const hy = 32 + v.peekY
   head(g, { cx: hx, cy: hy, s: 1, turn: 0, eyes: v.eyes, ox, oy: v.oy })
@@ -884,11 +892,11 @@ export function peek({ g, v, ox }: PoseArgs): Point {
 // head as big as when it sits, hunched down into a round body. About as tall
 // as the region before it grows, so it shows whole even there. The canvas is
 // centred on the standard frame; the scruff it hangs from is at its top middle.
-export const HANG_W = 90
+const HANG_W = 90
 // Blank rows over the drawing, for the ears as it swings.
-export const HANG_TOP = 4
+const HANG_TOP = 4
 export const HANG_H = 50 + HANG_TOP
-export const HANG_DX = -(HANG_W - CW) / 2
+const HANG_DX = -(HANG_W - CW) / 2
 // The scruff: across in the standard frame, down in the hanging canvas.
 export const SCRUFF_X = CW / 2
 export const SCRUFF_Y = 5 + HANG_TOP
@@ -899,7 +907,7 @@ export const SCRUFF_Y = 5 + HANG_TOP
 // v.swing. Held, the pinched skin is a small bump at the top of the head and
 // the tail droops out to one side; let go and falling, the scruff is smooth,
 // the hind legs part and the tail hangs straight down between them.
-export function dangle(g: Grid, v: View, isHeld: boolean): Point {
+function dangle(g: Canvas, v: View, isHeld: boolean): Point {
   const cx = HANG_W / 2
   // Drawn facing right and mirrored after, so a left-facing cat turns the
   // other way here to swing the same way on screen.
@@ -939,18 +947,18 @@ export function dangle(g: Grid, v: View, isHeld: boolean): Point {
 }
 
 // Held up by the scruff.
-export function hang({ g, v }: PoseArgs): Point {
+function hang({ g, v }: PoseArgs): Point {
   return dangle(g, v, true)
 }
 
 // Let go, on the way down: still dangling as it was held.
-export function fall({ g, v }: PoseArgs): Point {
+function fall({ g, v }: PoseArgs): Point {
   return dangle(g, v, false)
 }
 
 // The moment it lands: squashed flat, legs bent out under it, the tail down
 // on the ground, eyes screwed shut.
-export function land({ g, v }: PoseArgs): Point {
+function land({ g, v }: PoseArgs): Point {
   const p = v.tail
   path(g, [[34, 37.5], [40, 38.4], [45 + p, 38.6]], 1.6, 'B')
   ellipse(g, 27, 34, 11.6, 6, 'B')
@@ -964,7 +972,7 @@ export function land({ g, v }: PoseArgs): Point {
   return [hx, hy]
 }
 
-export const POSES: Record<Kind, (a: PoseArgs) => Point> = {
+const POSES: Record<Kind, (a: PoseArgs) => Point> = {
   sit,
   side,
   run,
@@ -986,18 +994,18 @@ export const POSES: Record<Kind, (a: PoseArgs) => Point> = {
  * where the frame's left edge is against the standard frame's, h its height,
  * both in sprite pixels.
  */
-export type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; paint?: Paint }
+type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; paint?: Paint }
 
 // Anti-aliasing: the cat is drawn SS times finer still, then each SS×SS
 // block becomes one grid pixel, its colour the blend of what is in it and
 // its opacity how much of it is filled. Edges come out smooth on a screen
 // whose pixels the grid already matches.
-export const SS = 2
-export type Paint = (string | null)[][]
+const SS = 2
+type Paint = (string | null)[][]
 // Each grid pixel takes the colour of what fills most of it, at the opacity
 // of how much is filled: the few colours that gives keep the tree small, as
 // runs of one colour merge into one box.
-export function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint } {
+function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint } {
   const g = grid(w, h)
   const paint: Paint = Array.from({ length: h }, () => Array<string | null>(w).fill(null))
   const full = SS * SS
@@ -1034,12 +1042,12 @@ export function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: 
   return { g, paint }
 }
 // Two hex digits of opacity for 0 to 4 quarters filled.
-export const ALPHA = ['00', '40', '80', 'bf', 'ff']
+const ALPHA = ['00', '40', '80', 'bf', 'ff']
 
-export type PaintRect = { x: number; y: number; w: number; h: number; c: string }
+type PaintRect = { x: number; y: number; w: number; h: number; c: string }
 // A frame's rectangles, kept as long as the frame is: frames come round
 // again from the frame cache, and each is merged into boxes only once.
-export const paintedRects = new WeakMap<Paint, PaintRect[]>()
+const paintedRects = new WeakMap<Paint, PaintRect[]>()
 export function paintRects(p: Paint): PaintRect[] {
   const kept = paintedRects.get(p)
   if (kept) return kept
@@ -1048,23 +1056,17 @@ export function paintRects(p: Paint): PaintRect[] {
   return out
 }
 
-export function compose(v: View): Frame {
+function compose(v: View): Frame {
   const isHanging = v.kind === 'hang' || v.kind === 'fall'
   const w = isHanging ? HANG_W : CW
   const h = isHanging ? HANG_H : CH
   const K = RES * SS
-  let g = grid(w * K, h * K)
+  const drawn = canvas(w * K, h * K, K)
   // Mirroring flips the pupils, so a left-facing frame gets them pre-flipped.
-  const pose = (): Point => {
-    scale = K
-    try {
-      return POSES[v.kind]({ g, v, ox: v.ox * v.facing })
-    } finally {
-      scale = 1
-    }
-  }
-  let [ex, ey] = pose()
-  if (v.isPuffed) puff(g, K)
+  let [ex, ey] = POSES[v.kind]({ g: drawn, v, ox: v.ox * v.facing })
+  if (v.isPuffed) puff(drawn)
+  // Sunk, blank rows go on top: no shapes are drawn past here.
+  let g: Grid = drawn
   if (v.sink > 0) {
     g = [...grid(w * K, Math.round(Math.min(h, v.sink) * K)), ...g].slice(0, h * K)
     ey += v.sink
@@ -1081,23 +1083,23 @@ export function compose(v: View): Frame {
 // The easter egg, in ticks: the cat ducks behind the prompt, two paws grip
 // its top edge, the head rises slowly, holds, sinks, the paws let go and the
 // cat climbs back up.
-export const DUCK = 6
-export const GRIP = 5
-export const RISE = 20
-export const HOLD = 25
-export const DROP = 16
-export const CLIMB = 6
+const DUCK = 6
+const GRIP = 5
+const RISE = 20
+const HOLD = 25
+const DROP = 16
+const CLIMB = 6
 export const FACE_TICKS = DUCK + GRIP + RISE + HOLD + DROP + GRIP + CLIMB
 // How far below its full height the head starts, in face pixels.
-export const HIDDEN = 52
-export const FACE_CX = FW / 2
-export const FACE_CY = FH - 14
+const HIDDEN = 52
+const FACE_CX = FW / 2
+const FACE_CY = FH - 14
 
-export type FacePhase = { isCat: true; sink: number } | { isCat: false; dy: number; pawDy: number; hold: number }
+type FacePhase = { isCat: true; sink: number } | { isCat: false; dy: number; pawDy: number; hold: number }
 
-export const smooth = (u: number) => u * u * (3 - 2 * u)
+const smooth = (u: number) => u * u * (3 - 2 * u)
 
-export function facePhase(t: number, isStill: boolean): FacePhase {
+function facePhase(t: number, isStill: boolean): FacePhase {
   if (isStill) {
     const isUp = t >= DUCK && t < FACE_TICKS - CLIMB
     return isUp ? { isCat: false, dy: 0, pawDy: 0, hold: t - DUCK } : { isCat: true, sink: 0 }
@@ -1118,8 +1120,8 @@ export function facePhase(t: number, isStill: boolean): FacePhase {
   return { isCat: true, sink: Math.max(0, CH - (k + 1) * 7) }
 }
 
-export function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
-  const g = grid(FW, FH)
+function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
+  const g = canvas(FW, FH, 1)
   const cy = FACE_CY + dy
   const eyes: Eyes = hold === 12 || hold === 13 ? 'blink' : 'open'
   head(g, { cx: FACE_CX, cy, s: 2.3, turn: 0, eyes, ox: v.ox, oy: v.oy })
@@ -1133,8 +1135,8 @@ export function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame
   return { g, eye: [FACE_CX, cy], isFace: true, res: 1, dx: 0, h: FH }
 }
 
-export function ballFrame(spin: number): Grid {
-  const g = grid(BALL, BALL)
+function ballFrame(spin: number): Grid {
+  const g = canvas(BALL, BALL, 1)
   ellipse(g, 4.5, 4.5, 3.9, 3.9, 'B')
   for (const k of [0, 1.2]) {
     const dx = Math.cos(spin + k) * 3
@@ -1146,12 +1148,12 @@ export function ballFrame(spin: number): Grid {
 }
 
 // A puff: three round lumps sitting on the ground, scaled by its life stage.
-export const dustFrames = new Map<number, Grid>()
+const dustFrames = new Map<number, Grid>()
 export function dustFrame(stage: number): Grid {
   const cached = dustFrames.get(stage)
   if (cached) return cached
   const s = DUST_SIZES[stage] ?? 0
-  const g = grid(DW, DH)
+  const g = canvas(DW, DH, 1)
   const mid = DW / 2
   ellipse(g, mid - 3.6 * s, DH - 2.4 * s, 2.5 * s, 2.3 * s, 'D')
   ellipse(g, mid + 3.4 * s, DH - 2.2 * s, 2.3 * s, 2.1 * s, 'D')
@@ -1162,12 +1164,12 @@ export function dustFrame(stage: number): Grid {
 
 // Hearts are drawn from fixed patterns, each anchored bottom-centre in the
 // HW×HH box: at a few pixels, scaling a shape only smudges it.
-export const HEART_PATTERNS = [
+const HEART_PATTERNS = [
   ['.#.#.', '#####', '.###.', '..#..'],
   ['.....', '.#.#.', '.###.', '..#..'],
   ['.....', '.....', '.....', '..#..'],
 ]
-export const heartFrames = HEART_PATTERNS.map(rows => rows.map(row => [...row].map(c => (c === '#' ? 'R' : null))) as Grid)
+const heartFrames = HEART_PATTERNS.map(rows => rows.map(row => [...row].map(c => (c === '#' ? 'R' : null))) as Grid)
 export function heartFrame(stage: number): Grid {
   // Small as it appears, full for most of its life, small then a dot as it goes.
   const i = stage < 1 ? 1 : stage < HEART_LIFE - 2 ? 0 : stage < HEART_LIFE - 1 ? 1 : 2
@@ -1175,7 +1177,7 @@ export function heartFrame(stage: number): Grid {
 }
 
 // The laser dot, with or without the glow round it.
-export const dotFrames = [
+const dotFrames = [
   ['.....', '.XXX.', '.XXX.', '.XXX.', '.....'],
   ['.YYY.', 'YXXXY', 'YXXXY', 'YXXXY', '.YYY.'],
 ].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
@@ -1184,7 +1186,7 @@ export function dotFrame(glow: boolean): Grid {
 }
 
 // The butterfly, wings spread and wings folded up.
-export const flyFrames = [
+const flyFrames = [
   ['..K.K..', '..FKF..', '..FKF..', '...K...', '.......'],
   ['..K.K..', 'FF.K.FF', 'FFFKFFF', '.FFKFF.', '.F.K.F.'],
 ].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
@@ -1193,7 +1195,7 @@ export function flyFrame(isOpen: boolean): Grid {
 }
 
 // A star: a little cross, then a dot as it fades.
-export const starFrames = [
+const starFrames = [
   ['.S.', 'SSS', '.S.'],
   ['...', '.S.', '...'],
 ].map(rows => rows.map(row => [...row].map(c => (c === '.' ? null : c))) as Grid)
@@ -1204,31 +1206,31 @@ export function starFrame(stage: number): Grid {
 // A grid's rectangles, kept as long as the grid is: the big face's frames,
 // and the fixed pictures of hearts, stars, the dot, the butterfly and dust,
 // which are the same grids every time.
-export const gridRects = new WeakMap<Grid, Rect[]>()
+const gridRects = new WeakMap<Grid, Rect[]>()
 export function rectsOf(g: Grid): Rect[] {
   let kept = gridRects.get(g)
   if (!kept) {
-    kept = rects(g)
+    kept = mergeRuns(g)
     gridRects.set(g, kept)
   }
   return kept
 }
 
 // The ball's rectangles at its last spin: it is drawn afresh only as it turns.
-export let ballSpin = Number.NaN
-export let ballRects: Rect[] = []
+let ballSpin = Number.NaN
+let ballRects: Rect[] = []
 export function ballRectsAt(spin: number): Rect[] {
   if (spin !== ballSpin) {
     ballSpin = spin
-    ballRects = rects(ballFrame(spin))
+    ballRects = mergeRuns(ballFrame(spin))
   }
   return ballRects
 }
 
 // A frame is needed for drawing, hit tests and aiming the eyes: keep the last.
 // The snow, the props and the cat's place change nothing of the frame.
-export let memoKey = ''
-export let memo: Frame | null = null
+let memoKey = ''
+let memo: Frame | null = null
 export function frameOf(v: View, isStill: boolean): Frame {
   const key = JSON.stringify({ ...v, snow: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [] }) + String(isStill)
   if (memo && key === memoKey) return memo
@@ -1246,8 +1248,8 @@ export function frameOf(v: View, isStill: boolean): Frame {
   if (frameCache.size > 96) frameCache.delete(frameCache.keys().next().value!)
   return memo
 }
-export const frameCache = new Map<string, Frame>()
-export function composeFrame(v: View, isStill: boolean): Frame {
+const frameCache = new Map<string, Frame>()
+function composeFrame(v: View, isStill: boolean): Frame {
   let memo: Frame
   if (v.face < 0) {
     memo = compose(v)
@@ -1261,7 +1263,3 @@ export function composeFrame(v: View, isStill: boolean): Frame {
 }
 
 export type Rect = Run<Code>
-
-export function rects(g: Grid): Rect[] {
-  return mergeRuns(g)
-}
