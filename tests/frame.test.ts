@@ -1,6 +1,21 @@
 import { expect, test } from 'claude-code/testing'
 
-import { COLORS, DUST_SIZES, INITIAL_VIEW, TREE_BOXES, ballAt, boxesWithin, dustAt, frameOf, propBoxes } from '../hooks/frame'
+import {
+  COLORS,
+  DUST_SIZES,
+  FACE_RES,
+  FACE_TICKS,
+  FH,
+  FW,
+  INITIAL_VIEW,
+  RES,
+  TREE_BOXES,
+  ballAt,
+  boxesWithin,
+  dustAt,
+  frameOf,
+  propBoxes,
+} from '../hooks/frame'
 import type { Kind, View } from '../hooks/frame'
 
 // What holds of every pose whatever its shapes are tuned to, so a sprite can
@@ -110,14 +125,47 @@ test('the outline is part-opaque boxes of the rim, drawn before the rest', () =>
   expect(boxes.slice(firstSolid).every(r => r.c.length === 7)).toBe(true)
 })
 
+// The big face. Its pixels are twice a sprite pixel, three of those the cat
+// is drawn in: blended at that size its edges were a blur three pixels wide.
+
+const PURE = new Set(Object.values(COLORS))
+
 // Tick 40 of the big face: risen, and held up.
-test('the big face is drawn with its edges blended too', () => {
-  const f = frameOf({ ...INITIAL_VIEW, face: 40, hat: true }, false)
-  expect(f.isFace).toBe(true)
-  const boxes = boxesWithin(f, TREE_BOXES - 1)
-  expect(boxes.length).toBeLessThanOrEqual(TREE_BOXES - 1)
-  expect(boxes.some(r => isBlend(r.c))).toBe(true)
-  expect(boxes.some(r => r.c.length === 9)).toBe(true)
+test("the big face is drawn in pixels the size of the cat's own, not blended inside", () => {
+  // A face pixel is two sprite pixels, and the cat's are RES to a sprite pixel.
+  expect(FACE_RES).toBe(2 * RES)
+  for (const hat of [false, true]) {
+    const f = frameOf({ ...INITIAL_VIEW, face: 40, hat }, false)
+    expect(f.isFace).toBe(true)
+    expect(f.res).toBe(FACE_RES)
+    expect([f.g[0]!.length, f.g.length]).toEqual([FW * FACE_RES, FH * FACE_RES])
+    const boxes = boxesWithin(f, TREE_BOXES - 1)
+    // No colour between two: every box is one of the cat's colours, whole or part-opaque.
+    for (const r of boxes) expect(PURE.has(r.c.slice(0, 7))).toBe(true)
+  }
+})
+
+test('the big face bare has its outline part-opaque; hatted, it is hard-edged', () => {
+  const bare = boxesWithin(frameOf({ ...INITIAL_VIEW, face: 40 }, false), TREE_BOXES - 1)
+  expect(bare.some(r => r.c.length === 9 && r.c.startsWith(COLORS.o))).toBe(true)
+  const hatted = boxesWithin(frameOf({ ...INITIAL_VIEW, face: 40, hat: true }, false), TREE_BOXES - 1)
+  expect(hatted.every(r => r.c.length === 7)).toBe(true)
+})
+
+test('the big face fits its boxes at every tick of its rise and fall, and held up wherever it looks', { timeoutMs: 30_000 }, () => {
+  // One box is the snow its paws sink into.
+  const fits = (view: Partial<View>) => {
+    const f = frameOf({ ...INITIAL_VIEW, ...view }, false)
+    if (f.isFace) expect(boxesWithin(f, TREE_BOXES - 1).length).toBeLessThanOrEqual(TREE_BOXES - 1)
+    return f.isFace
+  }
+  for (const hat of [false, true]) {
+    let faces = 0
+    for (let face = 0; face < FACE_TICKS; face++) if (fits({ face, hat })) faces++
+    expect(faces).toBeGreaterThan(FACE_TICKS / 2)
+    // Tick 40: risen, and held up.
+    for (const [ox, oy] of [[1, 0.6], [-1, -0.6], [0.6, 1], [-0.6, -1]] as const) fits({ face: 40, hat, ox, oy })
+  }
 })
 
 // ---------------------------------------------------------------------------
@@ -187,13 +235,21 @@ function painted(boxes: { x: number; y: number; w: number; h: number; c: string 
   return { solid, through, tint }
 }
 
-// The pixels where the boxes of a frame's picture, at one quality, differ
-// from it.
-function amiss(f: ReturnType<typeof frameOf>, quality: number): string[] {
-  // Room for the best, for the next one down only, and for none: the three qualities.
+// The pixels where the boxes of a frame's picture differ from it, at each of
+// its qualities: with room for the best, for less than the best takes, and
+// for none. The boxes say which picture they are of: they are kept beside it.
+function amiss(f: ReturnType<typeof frameOf>): string[] {
   const best = boxesWithin(f, TREE_BOXES * 9)
-  const boxes = quality === 0 ? best : quality === 1 ? boxesWithin(f, best.length - 1) : boxesWithin(f, 0)
-  return amissOf(f.picture.paints[quality]!, boxes)
+  const seen = new Set<number>()
+  const out: string[] = []
+  for (const boxes of [best, boxesWithin(f, best.length - 1), boxesWithin(f, 0)]) {
+    const quality = f.picture.boxes.indexOf(boxes)
+    seen.add(quality)
+    out.push(...amissOf(f.picture.paints[quality]!, boxes))
+  }
+  // Every quality the picture has was drawn.
+  if (seen.size !== f.picture.paints.length) out.push(`qualities drawn: ${[...seen].join(',')} of ${f.picture.paints.length}`)
+  return out
 }
 
 // The pixels where boxes differ from the picture they are of.
@@ -224,16 +280,17 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
     for (const facing of [1, -1] as const) {
       for (const hat of [false, true]) {
         const f = frameOf({ ...INITIAL_VIEW, kind, facing, hat, legs: 2, tail: 1, swing: 0.4, ox: 0.5, oy: -0.5 }, false)
-        for (const quality of [0, 1, 2]) expect(amiss(f, quality)).toEqual([])
+        expect(f.picture.paints.length).toBe(3)
+        expect(amiss(f)).toEqual([])
       }
     }
   })
 }
 
 test('the big face and a startled cat: their boxes are their pictures too', () => {
-  for (const view of [{ face: 40, hat: true }, { face: 43 }, { eyes: 'shock', isPuffed: true, hat: true }, { paw: 'lick', pawT: 1, hat: true }] as Partial<View>[]) {
+  for (const view of [{ face: 40, hat: true }, { face: 40 }, { face: 43 }, { face: 20, hat: true }, { eyes: 'shock', isPuffed: true, hat: true }, { paw: 'lick', pawT: 1, hat: true }] as Partial<View>[]) {
     const f = frameOf({ ...INITIAL_VIEW, ...view }, false)
-    for (const quality of [0, 1, 2]) expect(amiss(f, quality)).toEqual([])
+    expect(amiss(f)).toEqual([])
   }
 })
 

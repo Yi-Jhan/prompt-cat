@@ -110,7 +110,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
     const left = clamp(v.x + MID - (FW * FPW) / 2, 0, Math.max(0, surface.columns - FW * FPW))
     return (
       <Box width="100%" height="100%">
-        {drawn(TREE_BOXES - 1, left, 0, FPW, FPH)}
+        {drawn(TREE_BOXES - 1, left, 0, FPW / frame.res, FPH / frame.res)}
         {sunk}
       </Box>
     )

@@ -261,22 +261,33 @@ function rim(g: Grid, width = 1) {
       if ((dx !== 0 || dy !== 0) && dx * dx + dy * dy <= width * width) reach.push([dx, dy])
     }
   }
-  const isSolid = (x: number, y: number) => {
-    const c = at(g, x, y)
-    return c !== null && SOLID.has(c)
+  const solid = new Uint8Array(w * h)
+  for (let y = 0; y < h; y++) {
+    const row = g[y]!
+    for (let x = 0; x < w; x++) {
+      const c = row[x]
+      if (c && SOLID.has(c)) solid[y * w + x] = 1
+    }
   }
+  const isSolid = (x: number, y: number) => x >= 0 && x < w && y >= 0 && y < h && solid[y * w + x] === 1
   // The empty pixels in reach of a solid pixel on the drawing's edge (the
   // nearest solid pixel to any empty one is on the edge): found first, then
   // filled, so the rim grows no rim.
-  const edge: Point[] = []
+  const isRim = new Uint8Array(w * h)
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
-      if (!isSolid(x, y)) continue
+      if (!solid[y * w + x]) continue
       if (isSolid(x - 1, y) && isSolid(x + 1, y) && isSolid(x, y - 1) && isSolid(x, y + 1)) continue
-      for (const [dx, dy] of reach) if (g[y + dy]?.[x + dx] === null) edge.push([x + dx, y + dy])
+      for (const [dx, dy] of reach) {
+        const rx = x + dx
+        const ry = y + dy
+        if (rx >= 0 && rx < w && g[ry]?.[rx] === null) isRim[ry * w + rx] = 1
+      }
     }
   }
-  for (const [x, y] of edge) put(g, x, y, 'o')
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) if (isRim[y * w + x]) put(g, x, y, 'o')
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -383,13 +394,34 @@ const EAR_FLAT_ANGLE = Math.PI / 3
 
 // A Santa hat, worn over one ear in that ear's place: a red cone standing on
 // a fur brim, its tip bent over and hanging to the outside, a fur bobble on
-// the end. brim: the brim's two ends, where the ear met the head; apex: the
-// cone's top; bend: where the tip turns over, inside the cone; bob: the bobble.
-type Hat = { brim: [Point, Point]; apex: Point; bend: Point; bob: Point }
+// the end. brim: the brim's two ends, where the ear met the head; bend: the
+// cone's top, where the tip turns over; bob: the bobble.
+type Hat = { brim: [Point, Point]; bend: Point; bob: Point }
 
-function hat(g: Canvas, s: number, { brim: [a, b], apex, bend, bob }: Hat) {
-  triangle(g, a, b, apex, 'M')
-  capsule(g, bend, bob, 1.5 * s, 'M')
+function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat) {
+  const r = 1.5 * s
+  // The cone's sides run from the brim's ends to touch the round turn of the
+  // tip, each on its outside, and the cone ends there, round. It was a
+  // triangle to a point past the turn: the point stood out of the round, a
+  // spike on the hat's top, plain to see on the big face.
+  const touch = (p: Point, other: Point): Point => {
+    const dx = bend[0] - p[0]
+    const dy = bend[1] - p[1]
+    const d = Math.hypot(dx, dy)
+    if (d <= r) return bend
+    // Where the two lines from p that touch the turn touch it: the one on
+    // the side of p's line to the turn's middle that `other` is not on.
+    const toward = Math.atan2(-dy, -dx)
+    const open = Math.acos(r / d)
+    const isOtherLeft = dx * (other[1] - p[1]) - dy * (other[0] - p[0]) > 0
+    const angle = toward + (isOtherLeft ? open : -open)
+    return [bend[0] + r * Math.cos(angle), bend[1] + r * Math.sin(angle)]
+  }
+  const ta = touch(a, b)
+  const tb = touch(b, a)
+  triangle(g, a, b, ta, 'M')
+  triangle(g, b, tb, ta, 'M')
+  capsule(g, bend, bob, r, 'M')
   capsule(g, a, b, 1.5 * s, 'U')
   ellipse(g, bob[0], bob[1], 2 * s, 2 * s, 'U')
 }
@@ -419,7 +451,7 @@ function profileHead(g: Canvas, h: HeadSpec) {
   tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
   tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
   if (h.isHatted) {
-    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], apex: at(-2.6, -15.2), bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) })
+    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) })
   }
   if (h.isTongueOut) {
     const [tx, ty] = at(11.2, 6.3)
@@ -463,7 +495,6 @@ function head(g: Canvas, h: HeadSpec) {
       const room = 2 * s + 1
       worn = {
         brim: [on(12.4, 2.3), on(1.5, 10)],
-        apex: on(10.3, 15),
         bend: on(9.4, 13.2),
         bob: [clamp(bx, room - g.left, (g[0]?.length ?? 0) / g.k - g.left - room), by],
       }
@@ -1084,6 +1115,25 @@ function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint; 
   const counts = new Map<Code, number>()
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
+      // All of one colour, as most pixels are: no counting.
+      const first = fine[y * SS]?.[x * SS] ?? null
+      let isOne = true
+      for (let sy = 0; sy < SS && isOne; sy++) {
+        const row = fine[y * SS + sy]
+        for (let sx = 0; sx < SS; sx++) {
+          if ((row?.[x * SS + sx] ?? null) !== first) {
+            isOne = false
+            break
+          }
+        }
+      }
+      if (isOne) {
+        if (first) {
+          g[y]![x] = first
+          paint[y]![x] = half[y]![x] = plain[y]![x] = COLORS[first]
+        }
+        continue
+      }
       counts.clear()
       let n = 0
       for (let sy = 0; sy < SS; sy++) {
@@ -1281,13 +1331,22 @@ function coverOf(p: Paint, c: string, ahead: ReadonlySet<string>, within: readon
       south[i] = (y < h - 1 ? south[i + w]! : 0) + 1
     }
   }
-  // Pixels of the colour in the columns before x of the rows before y, for a
-  // rectangle's count without walking it.
-  const sum = new Int32Array((w + 1) * (h + 1))
-  for (let y = 0; y < h; y++) {
+  // The colour's pixels still unpainted before each column of each row, kept
+  // as boxes are taken: a rectangle's count is a subtraction a row, not a
+  // walk over it. The big face's black is twenty thousand pixels.
+  const before = new Int32Array((w + 1) * h)
+  const tally = (y: number) => {
+    let n = 0
     for (let x = 0; x < w; x++) {
-      sum[(y + 1) * (w + 1) + x + 1] = need[y * w + x]! + sum[y * (w + 1) + x + 1]! + sum[(y + 1) * (w + 1) + x]! - sum[y * (w + 1) + x]!
+      n += need[y * w + x]!
+      before[y * (w + 1) + x + 1] = n
     }
+  }
+  for (let y = 0; y < h; y++) tally(y)
+  const count = (a: number, t: number, b: number, d: number) => {
+    let n = 0
+    for (let y = t; y <= d; y++) n += before[y * (w + 1) + b + 1]! - before[y * (w + 1) + a]!
+    return n
   }
   // The candidates: [left, top, right, bottom, pixels of the colour unpainted
   // when last counted], each once.
@@ -1297,61 +1356,92 @@ function coverOf(p: Paint, c: string, ahead: ReadonlySet<string>, within: readon
     const key = a + w * (b + w * (t + h * d))
     if (known.has(key)) return
     known.add(key)
-    const n = sum[(d + 1) * (w + 1) + b + 1]! - sum[t * (w + 1) + b + 1]! - sum[(d + 1) * (w + 1) + a]! + sum[t * (w + 1) + a]!
-    candidates.push([a, t, b, d, n])
+    candidates.push([a, t, b, d, count(a, t, b, d)])
   }
+  // Every pixel of a row's run grows to the same wide rectangle, and of a
+  // column's run to the same tall one: each is grown once, from the run's
+  // first pixel of the colour. across: where this row's run so grown ends;
+  // down[x]: where column x's does.
+  const down = new Int32Array(w).fill(-1)
   for (let y = 0; y < h; y++) {
+    let across = -1
     for (let x = 0; x < w; x++) {
       const i = y * w + x
       if (!need[i]) continue
-      // Wide, then as tall as that width goes.
-      let a = x - west[i]! + 1
-      let b = x + east[i]! - 1
-      let t = y
-      let d = y
-      while (t > 0 && east[(t - 1) * w + a]! > b - a) t--
-      while (d < h - 1 && east[(d + 1) * w + a]! > b - a) d++
-      add(a, t, b, d)
-      // Tall, then as wide as that height goes.
-      t = y - north[i]! + 1
-      d = y + south[i]! - 1
-      a = x
-      b = x
-      while (a > 0 && south[t * w + a - 1]! > d - t) a--
-      while (b < w - 1 && south[t * w + b + 1]! > d - t) b++
-      add(a, t, b, d)
+      if (x > across) {
+        // Wide, then as tall as that width goes.
+        const a = x - west[i]! + 1
+        const b = x + east[i]! - 1
+        let t = y
+        let d = y
+        while (t > 0 && east[(t - 1) * w + a]! > b - a) t--
+        while (d < h - 1 && east[(d + 1) * w + a]! > b - a) d++
+        add(a, t, b, d)
+        across = b
+      }
+      if (y > down[x]!) {
+        // Tall, then as wide as that height goes.
+        const t = y - north[i]! + 1
+        const d = y + south[i]! - 1
+        let a = x
+        let b = x
+        while (a > 0 && south[t * w + a - 1]! > d - t) a--
+        while (b < w - 1 && south[t * w + b + 1]! > d - t) b++
+        add(a, t, b, d)
+        down[x] = d
+      }
     }
   }
+  // A heap of them, the one last counted with the most on top: counts only
+  // fall, so once the top one's count is found still true no other can hold
+  // more.
+  const heap = candidates
+  const sink = (from: number) => {
+    const k = heap[from]!
+    let i = from
+    for (;;) {
+      let j = 2 * i + 1
+      if (j >= heap.length) break
+      if (j + 1 < heap.length && heap[j + 1]![4] > heap[j]![4]) j++
+      if (heap[j]![4] <= k[4]) break
+      heap[i] = heap[j]!
+      i = j
+    }
+    heap[i] = k
+  }
+  for (let i = (heap.length >> 1) - 1; i >= 0; i--) sink(i)
   const out: PaintRect[] = []
   while (left > 0) {
-    // The candidate last counted with the most: counts only fall, so once its
-    // count is found still true no other can hold more.
-    let best = candidates[0]!
-    for (const k of candidates) if (k[4] > best[4]) best = k
+    const best = heap[0]!
     const [a, t, b, d] = best
-    // Counted again, and its bounds drawn in to the pixels it would paint.
-    let n = 0
+    const n = count(a, t, b, d)
+    if (n < best[4]) {
+      best[4] = n
+      sink(0)
+      continue
+    }
+    // Taken: its bounds drawn in to the pixels it paints.
     let ra = b
     let rb = a
     let rt = d
     let rd = t
     for (let y = t; y <= d; y++) {
+      if (before[y * (w + 1) + b + 1] === before[y * (w + 1) + a]) continue
+      if (y < rt) rt = y
+      rd = y
       for (let x = a; x <= b; x++) {
         if (!need[y * w + x]) continue
-        n++
         if (x < ra) ra = x
         if (x > rb) rb = x
-        if (y < rt) rt = y
-        if (y > rd) rd = y
       }
     }
-    if (n < best[4]) {
-      best[4] = n
-      continue
+    for (let y = rt; y <= rd; y++) {
+      need.fill(0, y * w + ra, y * w + rb + 1)
+      tally(y)
     }
-    for (let y = rt; y <= rd; y++) need.fill(0, y * w + ra, y * w + rb + 1)
     left -= n
     best[4] = 0
+    sink(0)
     out.push({ x: x0 + ra, y: y0 + rt, w: rb - ra + 1, h: rd - rt + 1, c })
   }
   return out
@@ -1435,10 +1525,17 @@ function facePhase(t: number, isStill: boolean): FacePhase {
   return { isCat: true, sink: Math.max(0, CH - (k + 1) * 7) }
 }
 
-// Drawn SS times finer than its pixels and brought down to them, as the cat
-// is, so its edges are smooth at the size of its coarser pixels.
+// The big face's pixels to a face pixel. A face pixel is three of the cat's
+// own, which are about a pixel of the screen: drawn at that size, an edge
+// blended as the cat's are was three pixels of blur, and one not blended was
+// three pixels of stairs. So it is drawn in the cat's pixels, where a step
+// is a pixel and needs no blending inside; there are too many of them to
+// blend (twice the boxes a drawing may have).
+export const FACE_RES = 3
+
 function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
-  const g = canvas(FW * SS, FH * SS, SS)
+  const k = FACE_RES * SS
+  const g = canvas(FW * k, FH * k, k)
   const cy = FACE_CY + dy
   const eyes: Eyes = hold === 12 || hold === 13 ? 'blink' : 'open'
   head(g, { cx: FACE_CX, cy, s: 2.3, turn: 0, eyes, ox: v.ox, oy: v.oy, isHatted: v.hat })
@@ -1448,10 +1545,16 @@ function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
     pad(g, px, py, 5.6, 4.2)
     for (const dx of [-2.2, 0, 2.2]) seam(g, [[px + dx, py + 0.8], [px + dx, py + 4.2]])
   }
-  rim(g, SS)
-  const out = downsample(g, FW, FH)
-  const picture: Picture = { paints: [out.paint, out.half, out.plain], boxes: [] }
-  return { g: out.g, picture, eye: [FACE_CX, cy], isFace: true, res: 1, dx: 0, h: FH }
+  rim(g, k)
+  const out = downsample(g, FW * FACE_RES, FH * FACE_RES)
+  // Each pixel the one colour most of it is, its outline's opacity how much
+  // of it is filled; or hard-edged, the pixels more than half filled, whole.
+  // The hat is more than the first leaves boxes for once the face is up: a
+  // hatted face is hard-edged from the start, not blended until it is half
+  // risen, and its boxes are not worked out twice a frame after that.
+  const hard = out.g.map(row => row.map(c => (c ? COLORS[c] : null)))
+  const picture: Picture = { paints: v.hat ? [hard] : [out.plain, hard], boxes: [] }
+  return { g: out.g, picture, eye: [FACE_CX, cy], isFace: true, res: FACE_RES, dx: 0, h: FH }
 }
 
 // ---------------------------------------------------------------------------
