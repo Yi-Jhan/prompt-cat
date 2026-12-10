@@ -452,20 +452,8 @@ const EAR_FLAT_ANGLE = Math.PI / 3
 // cone's top, where the tip turns over; bob: the bobble.
 type Hat = { brim: [Point, Point]; bend: Point; bob: Point }
 
-// How much of the snow a head gathers its hat does, on the turn of its tip.
-const HAT_CAP = 0.75
-
-// cap: the stage of the snow gathered on it, 0 for none.
-function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat, cap = 0) {
+function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat) {
   const r = 1.5 * s
-  // Snow on its top, first: the turn of the tip then covers all of it but
-  // what stands over the hat. Beside the hat's own white fur, the snow on
-  // the head alone would read as more brim.
-  const snow = CAPS[cap - 1]
-  if (snow) {
-    const ry = snow[1] * HAT_CAP * s
-    ellipse(g, bend[0], bend[1] - r - ry * 0.3, snow[0] * HAT_CAP * s, ry, 'H')
-  }
   // The cone's sides run from the brim's ends to touch the round turn of the
   // tip, each on its outside, and the cone ends there, round. It was a
   // triangle to a point past the turn: the point stood out of the round, a
@@ -492,18 +480,30 @@ function hat(g: Canvas, s: number, { brim: [a, b], bend, bob }: Hat, cap = 0) {
   ellipse(g, bob[0], bob[1], 2 * s, 2 * s, 'U')
 }
 
-// Snow gathered on a head: a mound on its crown, drawn before the skull, which
-// then covers all of it but what stands over the head's top. across: where
-// its middle is from the head's, to the sprite's right; drop: how much lower
-// the crown is than a head's front on. Both in the head's pixels.
-function snowCap(g: Canvas, h: HeadSpec, across: number, drop = 0) {
+// Snow gathered on a head: a mound on the middle of its crown, all of it that
+// stands over the skull. Drawn last, over the ears and over a hat: hatted it
+// lies where it does bare-headed, on the head and the brim alike. On the turn
+// of the hat's tip and beside the brim, as it was, it read as part of the hat.
+// across: where its middle is from the head's, to the sprite's right; skullX,
+// skullY: how far the skull reaches from its middle, across and up. All in
+// the head's pixels.
+function snowCap(g: Canvas, h: HeadSpec, across: number, skullX: number, skullY: number) {
   const cap = CAPS[(h.cap ?? 0) - 1]
   if (!cap || h.isFlipped) return
   const [rx, ry, rise] = cap
   const { cx, cy, s } = h
   const tilt = h.tilt ?? 0
-  const [mx, my] = turnAbout([cx + across * s, cy - (rise - drop) * s], cx, cy, tilt)
-  tiltedEllipse(g, mx, my, rx * s, ry * s, tilt, 'H')
+  const cos = Math.cos(tilt)
+  const sin = Math.sin(tilt)
+  // As high over this skull's top as over the top of a head front on.
+  const [mx, my] = turnAbout([cx + across * s, cy - (rise - CROWN + skullY) * s], cx, cy, tilt)
+  const isIn = (px: number, py: number, ox: number, oy: number, a: number, b: number) => {
+    const dx = px - ox
+    const dy = py - oy
+    return ((dx * cos + dy * sin) / (a * s)) ** 2 + ((-dx * sin + dy * cos) / (b * s)) ** 2 <= 1
+  }
+  const r = Math.max(rx, ry) * s
+  paint(g, [mx - r, my - r, mx + r, my + r], (px, py) => isIn(px, py, mx, my, rx, ry) && !isIn(px, py, cx, cy, skullX, skullY), 'H')
 }
 
 // The head side on, facing the sprite's right: the far ear peeking out ahead
@@ -524,8 +524,6 @@ function profileHead(g: Canvas, h: HeadSpec) {
     triangle(g, inner(a), inner(b), inner(c), 'E')
   }
   const [qx, qy] = at(8.4, 3.4)
-  // Hatted, the snow lies ahead of the hat, over the far ear.
-  snowCap(g, h, h.isHatted ? 3.4 : 0.6, 0.6)
   if (h.isSeamed) {
     tiltedEllipse(g, cx, cy, 10 * s + 0.9, 9 * s + 0.9, tilt, 'L', 'B')
     tiltedEllipse(g, qx, qy, 4.8 * s + 0.9, 3.7 * s + 0.9, tilt, 'L', 'B')
@@ -533,8 +531,9 @@ function profileHead(g: Canvas, h: HeadSpec) {
   tiltedEllipse(g, cx, cy, 10 * s, 9 * s, tilt, 'B')
   tiltedEllipse(g, qx, qy, 4.8 * s, 3.7 * s, tilt, 'B')
   if (h.isHatted) {
-    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) }, h.cap)
+    hat(g, s, { brim: [at(-8.4, -4.2), at(2.4, -9.3)], bend: at(-3.2, -13.4), bob: at(-9.6, -11.8) })
   }
+  snowCap(g, h, 0.6, 10, 9)
   if (h.isTongueOut) {
     const [tx, ty] = at(11.2, 6.3)
     tiltedEllipse(g, tx, ty, 1.6 * s, 1.15 * s, tilt, 'T')
@@ -592,11 +591,11 @@ function head(g: Canvas, h: HeadSpec) {
     const inner = (p: Point): Point => [mx + (p[0] - mx) * EAR_INNER, my + (p[1] - my) * EAR_INNER]
     triangle(g, inner(a), inner(b), inner(c), 'E')
   }
-  // Between the ears, where they are; hatted, beside the hat.
-  snowCap(g, h, h.turn * 1.2 + (worn ? 1.2 : 0))
   if (h.isSeamed) tiltedEllipse(g, cx, cy, 11.8 * s + 0.9, CROWN * s + 0.9, tilt, 'L', 'B')
   tiltedEllipse(g, cx, cy, 11.8 * s, CROWN * s, tilt, 'B')
-  if (worn) hat(g, s, worn, h.cap)
+  if (worn) hat(g, s, worn)
+  // Between the ears, where they are, hatted or not.
+  snowCap(g, h, h.turn * 1.2, 11.8, CROWN)
   if (h.isBack) return
   for (const side of [-1, 1]) {
     const isFar = h.turn !== 0 && side === Math.sign(h.turn)

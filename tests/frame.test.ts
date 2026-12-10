@@ -408,6 +408,30 @@ for (const [name, pose] of CAPPED) {
   })
 }
 
+// Hatted, the snow is where it is bare-headed: on the middle of the crown,
+// over the brim's end, not moved aside for the hat or up onto its tip.
+for (const [name, pose] of CAPPED) {
+  test(`${name}: hatted, the snow lies on the middle of its head as it does bare-headed`, () => {
+    for (const facing of [1, -1] as const) {
+      for (let cap = 1; cap <= CAP_STAGES; cap++) {
+        const snow = (hat: boolean) => {
+          const g = frameOf({ ...INITIAL_VIEW, eyes: 'closed', ...pose, facing, hat, cap }, false).g
+          const at = g.flatMap((row, y) => row.flatMap((c, x) => (c === 'H' ? [[x, y] as const] : [])))
+          const mean = (i: 0 | 1) => at.reduce((sum, p) => sum + p[i], 0) / at.length
+          return { n: at.length, x: mean(0), y: mean(1), top: Math.min(...at.map(p => p[1])) }
+        }
+        const bare = snow(false)
+        const hatted = snow(true)
+        // The same mound, but for a pixel here and there along the hat's edge.
+        expect(Math.abs(hatted.n - bare.n)).toBeLessThanOrEqual(Math.max(2, bare.n * 0.15))
+        expect(Math.abs(hatted.x - bare.x)).toBeLessThan(0.75)
+        expect(Math.abs(hatted.y - bare.y)).toBeLessThan(0.75)
+        expect(Math.abs(hatted.top - bare.top)).toBeLessThanOrEqual(1)
+      }
+    }
+  })
+}
+
 test('the snow stands over the top of the head, higher at each stage, and the head under it is as it was', () => {
   const top = (cap: number) => frameOf({ ...INITIAL_VIEW, cap }, false).g.findIndex(row => row.some(c => c === 'H' || c === 'B'))
   const bare = frameOf({ ...INITIAL_VIEW }, false)
