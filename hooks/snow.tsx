@@ -1,6 +1,6 @@
 import type { ClientModule, ClientSurface, RenderElement } from 'claude-code'
 
-import { PH, PW, SNOW_EDGE, SNOW_FIELD, SNOW_TAPER, clamp, mergeRuns, round } from './geometry'
+import { PH, PW, SEAM, SNOW_EDGE, SNOW_FIELD, SNOW_TAPER, clamp, round } from './geometry'
 import type { Run } from './geometry'
 import { SNOW_DEFAULTS, propsOf } from './props'
 import { MAX_ROWS, REGION_ROWS } from './region'
@@ -23,6 +23,20 @@ const SNOW_MIN = 3
 const SNOW_MAX = 8
 // The white along its top, in sprite pixels.
 const SNOW_CREST = 1
+// The field is drawn finer than a sprite pixel, and each of its pixels on an
+// edge part filled, in as many steps as the boxes allow: the finest of these
+// (pixels to a sprite pixel, steps to a pixel) whose boxes fit FIELD_BOXES.
+// A wide region has more slopes, so it takes a coarser one.
+const FIELD_FINENESS = [
+  [1.5, 4],
+  [1.5, 3],
+  [1.5, 2],
+  [1, 2],
+  [1, 1],
+] as const
+// The most boxes the field may take: with the flakes, the snow's drawing
+// stays well inside what the engine draws.
+const FIELD_BOXES = 520
 // Flakes fall through this many rows, from a little over the tallest the
 // region gets. Only the region's usual rows show them, so the snow does not
 // reach higher while the region grows (for the pointer over the cat, ready to
@@ -35,10 +49,8 @@ const SNOW_SPREAD = 1.7
 // draws (a Client whose tree serializes past 100,000 characters unmounts).
 const MAX_FLAKES = 350
 
-// The field's white top, its top edge where a pixel is only half snow (so its
-// slopes read smooth instead of stepped), far flakes and near flakes.
+// The field's white top, far flakes and near flakes.
 const CREST = '#ffffff'
-const HALF = 'rgba(255, 255, 255, 0.55)'
 const FAR = '#a9bcd6'
 const NEAR = '#c6d5e9'
 
@@ -88,30 +100,70 @@ function fieldDepth(x: number, seed: number, columns: number): number {
 
 type Rect = Run<string>
 
-// The field over a region so many pixels wide: white along its top. Kept, as
-// it only changes on a resize.
+// Two hex digits of opacity.
+const hex2 = (n: number) => Math.round(n * 255).toString(16).padStart(2, '0')
+
+// Where across a row of heights each is at least `t`: [from, how many].
+function spans(heights: readonly number[], t: number): [number, number][] {
+  const out: [number, number][] = []
+  let from = -1
+  heights.forEach((h, x) => {
+    if (h >= t) {
+      if (from < 0) from = x
+    } else if (from >= 0) {
+      out.push([from, x - from])
+      from = -1
+    }
+  })
+  if (from >= 0) out.push([from, heights.length - from])
+  return out
+}
+
+// A colour standing up from the bottom to a height at each pixel across,
+// heights in `steps`ths of a pixel; y counts pixels up from the bottom. The
+// top pixel at each is part filled: one box a step, over all that reaches
+// that step, and the boxes of one pixel's steps lie over each other, each
+// thinner the higher it goes, each as opaque as makes the stack as opaque as
+// its steps. Then a solid box for each whole pixel's level. Rather than one
+// box for each pixel's shade, one for each step a slope climbs: a field
+// has few slopes, and they are gentle.
+function stand(heights: readonly number[], steps: number, colour: string): Rect[] {
+  const out: Rect[] = []
+  const top = Math.max(0, ...heights)
+  for (let t = 1; t <= top; t++) {
+    const step = t % steps
+    if (step === 0) continue
+    const c = colour + hex2(1 / (steps - step + 1))
+    for (const [x, w] of spans(heights, t)) out.push({ x, y: Math.floor(t / steps), w, h: 1, c })
+  }
+  for (let level = 1; level * steps <= top; level++) {
+    for (const [x, w] of spans(heights, level * steps)) out.push({ x, y: 0, w, h: level, c: colour })
+  }
+  return out
+}
+
+// The field over a region so many columns wide, white along its top, in
+// pixels `fine` to a sprite pixel: its boxes, and how many pixels across.
+// Kept, as it only changes on a resize.
+type Field = { rects: Rect[]; across: number; fine: number }
 let fieldKey = ''
-let fieldRects: Rect[] = []
-function snowField(w: number, seed: number, columns: number): Rect[] {
-  const key = `${w},${seed},${columns}`
-  if (key === fieldKey) return fieldRects
-  const g = Array.from({ length: SNOW_MAX }, () => Array<string | null>(w).fill(null))
-  for (let x = 0; x < w; x++) {
-    const depth = fieldDepth(x + 0.5, seed, columns)
-    // Whole pixels of snow, and how much of the one above them is snow too:
-    // that one is drawn part white.
-    let full = Math.floor(depth)
-    const part = Math.round((depth - full) * 2)
-    if (part === 2) full++
-    const top = SNOW_MAX - full
-    for (let y = top; y < SNOW_MAX; y++) g[y]![x] = y < top + SNOW_CREST ? CREST : SNOW_FIELD
-    // One half-white step between levels: neighbours share it, so it stays
-    // a few long boxes rather than one per column.
-    if (part === 1 && top > 0) g[top - 1]![x] = HALF
+let field: Field = { rects: [], across: 0, fine: 1 }
+function snowField(seed: number, columns: number): Field {
+  const key = `${seed},${columns}`
+  if (key === fieldKey) return field
+  for (const [fine, steps] of FIELD_FINENESS) {
+    const across = Math.floor((columns / PW) * fine)
+    const depth = Array.from({ length: across }, (_, x) => fieldDepth((x + 0.5) / fine, seed, columns) * fine)
+    // The white, then the field over it, its top the crest's depth down.
+    const rects = [
+      ...stand(depth.map(d => Math.round(d * steps)), steps, CREST),
+      ...stand(depth.map(d => Math.max(0, Math.round((d - SNOW_CREST * fine) * steps))), steps, SNOW_FIELD),
+    ]
+    field = { rects, across, fine }
+    if (rects.length <= FIELD_BOXES) break
   }
   fieldKey = key
-  fieldRects = mergeRuns(g)
-  return fieldRects
+  return field
 }
 
 /** A flake: left edge in columns, bottom in rows, and its side in sprite pixels. */
@@ -162,7 +214,7 @@ function start(surface: ClientSurface<SnowState>) {
 }
 
 // The field's boxes, and the rectangles they were drawn from.
-let fieldDrawnFrom: Rect[] | null = null
+let fieldDrawnFrom: Field | null = null
 let fieldDrawn: RenderElement[] = []
 
 const snow: ClientModule<SnowProps, SnowState> = (props, surface) => {
@@ -180,19 +232,19 @@ const snow: ClientModule<SnowProps, SnowState> = (props, surface) => {
       position="absolute"
       left={round(left)}
       bottom={round(bottom)}
-      width={round(width + 0.02)}
-      height={round(height + 0.02)}
+      width={round(width + SEAM)}
+      height={round(height + SEAM)}
       backgroundColor={color}
     />
   )
 
   // The field's pixels, stretched a hair so they end at the region's edge.
-  const fieldW = Math.floor(columns / PW)
-  const fieldRows = snowField(fieldW, latest.terrain, columns)
-  if (fieldRows !== fieldDrawnFrom) {
-    fieldDrawnFrom = fieldRows
-    const pw = columns / fieldW
-    fieldDrawn = fieldRows.map(r => box(r.x * pw, (SNOW_MAX - r.y - r.h) * PH, r.w * pw, r.h * PH, r.c))
+  const fieldNow = snowField(latest.terrain, columns)
+  if (fieldNow !== fieldDrawnFrom) {
+    fieldDrawnFrom = fieldNow
+    const pw = columns / fieldNow.across
+    const ph = PH / fieldNow.fine
+    fieldDrawn = fieldNow.rects.map(r => box(r.x * pw, r.y * ph, r.w * pw, r.h * ph, r.c))
   }
 
   const flakes = surface.isMotionReduced ? [] : snowFlakes(surface.state?.t ?? 0, columns, REGION_ROWS, latest.terrain)

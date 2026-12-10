@@ -1,6 +1,6 @@
 import type { ClientModule, ClientSurface } from 'claude-code'
 
-import { PH, PW, SNOW_EDGE, SNOW_SINK, SNOW_TAPER, clamp, round } from './geometry'
+import { PH, PW, SEAM, SNOW_EDGE, SNOW_SINK, SNOW_TAPER, clamp, round } from './geometry'
 import {
   BALL,
   CATCHER,
@@ -23,7 +23,6 @@ import {
   flyFrame,
   frameOf,
   heartFrame,
-  paintRects,
   rectsOf,
   starFrame,
 } from './frame'
@@ -59,7 +58,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
 
   const { Box } = surface.elements
   const v = surface.state ?? INITIAL_VIEW
-  const { g, isFace, dx, paint } = frameOf(v, surface.isMotionReduced)
+  const { g, isFace, dx, boxes } = frameOf(v, surface.isMotionReduced)
 
   // Everything is placed up from the region's bottom edge, which stays put as
   // the region grows or shrinks: placed from the top, a frame drawn with the
@@ -70,8 +69,8 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       position="absolute"
       left={round(left + r.x * pw)}
       bottom={round(base + (n - r.y - r.h) * ph)}
-      width={round(r.w * pw + 0.02)}
-      height={round(r.h * ph + 0.02)}
+      width={round(r.w * pw + SEAM)}
+      height={round(r.h * ph + SEAM)}
       backgroundColor={COLORS[c]}
     />
   )
@@ -87,7 +86,7 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
       left={round(sunkIn)}
       bottom={0}
       width={round(Math.max(0, surface.columns - 2 * sunkIn))}
-      height={round(SNOW_SINK * PH + 0.02)}
+      height={round(SNOW_SINK * PH + SEAM)}
       backgroundColor={COLORS.A}
     />
   ) : null
@@ -110,14 +109,14 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   return (
     <Box width="100%" height="100%" backgroundColor={CATCHER}>
       {(v.dust ?? []).flatMap(d => rectsOf(dustFrame(d.s)).map(r => cell(r, d.x, d.y, DH, PW, PH, puff)))}
-      {paint
-        ? paintRects(paint).map(r => (
+      {boxes
+        ? boxes.map(r => (
             <Box
               position="absolute"
               left={round(v.x + dx * PW + (r.x * PW) / RES)}
               bottom={round((v.lift ?? 0) + ((g.length - r.y - r.h) * PH) / RES)}
-              width={round((r.w * PW) / RES + 0.02)}
-              height={round((r.h * PH) / RES + 0.02)}
+              width={round((r.w * PW) / RES + SEAM)}
+              height={round((r.h * PH) / RES + SEAM)}
               backgroundColor={r.c}
             />
           ))

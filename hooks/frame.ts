@@ -241,22 +241,35 @@ function seam(g: Canvas, points: readonly Point[]) {
 
 const SOLID = new Set<Code>(['B', 'L', 'W', 'P', 'H', 'N', 'E', 'T', 'G', 'C'])
 
-// The light rim: every empty pixel touching the drawing, `width` pixels
-// thick (a finer grid needs more of them for the same rim).
+// The light rim: every empty pixel within `width` pixels of the drawing (a
+// finer grid needs more of them for the same rim). Measured straight, not
+// step by step along the sides, so the rim is as thick along a slope as along
+// a side: grown a step at a time, a slope's rim came out thinner, and uneven.
 function rim(g: Grid, width = 1) {
   const h = g.length
   const w = g[0]?.length ?? 0
-  for (let pass = 0; pass < width; pass++) {
-    const edge: Point[] = []
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (at(g, x, y)) continue
-        const near = [at(g, x - 1, y), at(g, x + 1, y), at(g, x, y - 1), at(g, x, y + 1)]
-        if (near.some(c => c !== null && (SOLID.has(c) || (pass > 0 && c === 'o')))) edge.push([x, y])
-      }
+  const reach: Point[] = []
+  for (let dy = -width; dy <= width; dy++) {
+    for (let dx = -width; dx <= width; dx++) {
+      if ((dx !== 0 || dy !== 0) && dx * dx + dy * dy <= width * width) reach.push([dx, dy])
     }
-    for (const [x, y] of edge) put(g, x, y, 'o')
   }
+  const isSolid = (x: number, y: number) => {
+    const c = at(g, x, y)
+    return c !== null && SOLID.has(c)
+  }
+  // The empty pixels in reach of a solid pixel on the drawing's edge (the
+  // nearest solid pixel to any empty one is on the edge): found first, then
+  // filled, so the rim grows no rim.
+  const edge: Point[] = []
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!isSolid(x, y)) continue
+      if (isSolid(x - 1, y) && isSolid(x + 1, y) && isSolid(x, y - 1) && isSolid(x, y + 1)) continue
+      for (const [dx, dy] of reach) if (g[y + dy]?.[x + dx] === null) edge.push([x + dx, y + dy])
+    }
+  }
+  for (const [x, y] of edge) put(g, x, y, 'o')
 }
 
 // ---------------------------------------------------------------------------
@@ -992,22 +1005,32 @@ const POSES: Record<Kind, (a: PoseArgs) => Point> = {
 /**
  * g is `res` grid pixels per sprite pixel; eye is in sprite pixels. dx is
  * where the frame's left edge is against the standard frame's, h its height,
- * both in sprite pixels.
+ * both in sprite pixels. boxes: the coloured boxes it is drawn with.
  */
-type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; paint?: Paint }
+type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; boxes?: PaintRect[] }
 
 // Anti-aliasing: the cat is drawn SS times finer still, then each SS×SS
 // block becomes one grid pixel, its colour the blend of what is in it and
 // its opacity how much of it is filled. Edges come out smooth on a screen
-// whose pixels the grid already matches.
+// whose pixels the grid already matches: the outline against the theme, and
+// the edges inside it too, the rim against the black, the eyes, the ears.
 const SS = 2
 type Paint = (string | null)[][]
-// Each grid pixel takes the colour of what fills most of it, at the opacity
-// of how much is filled: the few colours that gives keep the tree small, as
-// runs of one colour merge into one box.
-function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint } {
+
+// Each colour's red, green and blue.
+const RGB = Object.fromEntries(
+  Object.entries(COLORS).map(([c, hex]) => [c, [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16))]),
+) as Record<Code, number[]>
+const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, '0')
+
+// paint: each pixel the blend of what fills it. plain: the colour that fills
+// most of it, which makes fewer colours and so fewer boxes, for a frame the
+// blend would draw with too many. Both at the opacity of how much is filled.
+function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint; plain: Paint } {
   const g = grid(w, h)
-  const paint: Paint = Array.from({ length: h }, () => Array<string | null>(w).fill(null))
+  const blank = () => Array.from({ length: h }, () => Array<string | null>(w).fill(null))
+  const paint: Paint = blank()
+  const plain: Paint = blank()
   const full = SS * SS
   const counts = new Map<Code, number>()
   for (let y = 0; y < h; y++) {
@@ -1027,34 +1050,98 @@ function downsample(fine: Grid, w: number, h: number): { g: Grid; paint: Paint }
       if (n === 0) continue
       let top: Code | null = null
       let topN = 0
+      const mix = [0, 0, 0]
       for (const [c, k] of counts) {
         if (k > topN) {
           top = c
           topN = k
         }
+        RGB[c].forEach((v, i) => (mix[i]! += v * k))
       }
       if (!top) continue
       // The plain grid, for hit tests: what fills over half of it.
       if (n * 2 > full) g[y]![x] = top
-      paint[y]![x] = n === full ? COLORS[top] : COLORS[top] + ALPHA[n]!
+      const alpha = n === full ? '' : ALPHA[n]!
+      paint[y]![x] = counts.size === 1 ? COLORS[top] + alpha : '#' + mix.map(v => hex2(v / n)).join('') + alpha
+      plain[y]![x] = COLORS[top] + alpha
     }
   }
-  return { g, paint }
+  return { g, paint, plain }
 }
 // Two hex digits of opacity for 0 to 4 quarters filled.
 const ALPHA = ['00', '40', '80', 'bf', 'ff']
 
-type PaintRect = { x: number; y: number; w: number; h: number; c: string }
-// A frame's rectangles, kept as long as the frame is: frames come round
-// again from the frame cache, and each is merged into boxes only once.
-const paintedRects = new WeakMap<Paint, PaintRect[]>()
-export function paintRects(p: Paint): PaintRect[] {
-  const kept = paintedRects.get(p)
-  if (kept) return kept
-  const out = mergeRuns(p)
-  paintedRects.set(p, out)
+type PaintRect = Run<string>
+
+// A picture as boxes, drawn back to front, each colour's boxes over the ones
+// before. A solid colour goes on in the order of how far it spreads, widest
+// first, and its boxes may run over the solid colours still to come, which
+// cover them again: the rim is a box a row from side to side, the black one
+// over it, not a box for each piece the eyes leave. Part-filled pixels, on
+// the outline, go last, as only the theme may show through them.
+function boxesOf(p: Paint): PaintRect[] {
+  const spread = new Map<string, [number, number, number, number]>()
+  p.forEach((row, y) =>
+    row.forEach((c, x) => {
+      if (!c || c.length !== 7) return
+      const b = spread.get(c)
+      if (b) spread.set(c, [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)])
+      else spread.set(c, [x, y, x, y])
+    }),
+  )
+  const area = ([x0, y0, x1, y1]: readonly number[]) => (x1! - x0! + 1) * (y1! - y0! + 1)
+  const order = [...spread].sort((a, b) => area(b[1]) - area(a[1])).map(([c]) => c)
+  const ahead = new Set(order)
+  const out: PaintRect[] = []
+  for (const c of order) {
+    ahead.delete(c)
+    out.push(...runsOver(p, c, ahead))
+  }
+  out.push(...mergeRuns(p.map(row => row.map(c => (c && c.length !== 7 ? c : null)))))
   return out
 }
+
+// One colour's boxes: each row's runs of it, through pixels of the colours
+// `ahead` but starting and ending on its own, a run carried down while the
+// rows below repeat it.
+function runsOver(p: Paint, c: string, ahead: ReadonlySet<string>): PaintRect[] {
+  const open = new Map<string, PaintRect>()
+  const out: PaintRect[] = []
+  const isOver = (v: string | null | undefined) => v === c || (!!v && ahead.has(v))
+  p.forEach((row, y) => {
+    let x = 0
+    while (x < row.length) {
+      if (!isOver(row[x])) {
+        x++
+        continue
+      }
+      let end = x
+      while (end + 1 < row.length && isOver(row[end + 1])) end++
+      let a = x
+      let b = end
+      while (a <= b && row[a] !== c) a++
+      while (b >= a && row[b] !== c) b--
+      if (a <= b) {
+        const key = `${a},${b}`
+        const prev = open.get(key)
+        if (prev && prev.y + prev.h === y) {
+          prev.h++
+        } else {
+          const r = { x: a, y, w: b - a + 1, h: 1, c }
+          open.set(key, r)
+          out.push(r)
+        }
+      }
+      x = end + 1
+    }
+  })
+  return out
+}
+
+// The most boxes a frame's blend may take: past this it is drawn plain, so
+// the cat's drawing, with its props, stays well inside what the engine draws
+// (a Client whose tree serializes past 100,000 characters unmounts).
+const MAX_BOXES = 620
 
 function compose(v: View): Frame {
   const isHanging = v.kind === 'hang' || v.kind === 'fall'
@@ -1077,7 +1164,9 @@ function compose(v: View): Frame {
   }
   rim(g, Math.round(RES) * SS)
   const out = downsample(g, w * RES, h * RES)
-  return { g: out.g, paint: out.paint, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
+  const blended = boxesOf(out.paint)
+  const boxes = blended.length > MAX_BOXES ? boxesOf(out.plain) : blended
+  return { g: out.g, boxes, eye: [ex, ey], isFace: false, res: RES, dx: isHanging ? HANG_DX : 0, h }
 }
 
 // The easter egg, in ticks: the cat ducks behind the prompt, two paws grip

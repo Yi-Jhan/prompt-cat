@@ -24,6 +24,12 @@ export const SNOW_SINK = 1
 // The field, tinted blue so it still reads on a light theme.
 export const SNOW_FIELD = '#d3dfee'
 
+// What each box runs past its size, so boxes that meet leave no gap where
+// their edges are rounded (to 0.001 here, then to the screen's pixels). Kept
+// far under a pixel: a box run half a pixel over, as 0.02 of a cell was,
+// came out a whole pixel over or none, here and there along an edge.
+export const SEAM = 0.004
+
 export const round = (n: number) => Math.round(n * 1000) / 1000
 export const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n))
 
