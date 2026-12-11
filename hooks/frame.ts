@@ -22,7 +22,10 @@ export const FH = 54
 export const BALL = 9
 // A float's blank parts pass the pointer on to what is under them; a
 // background keeps it. Nearly clear, so the strip still shows through but
-// clicks on its empty space reach the cat and drop a ball.
+// clicks on its empty space reach the cat and drop a ball. Over the cat's
+// own rows only (region.ts): the rows above them are the conversation's,
+// but for where the cat is drawn in them. Once pressed the cat has the
+// pointer until it is let go, wherever it goes, so held up it needs no more.
 export const CATCHER = 'rgba(0, 0, 0, 0.01)'
 
 // A dust puff's pixel box, and its size over its short life: it swells,
@@ -1229,7 +1232,7 @@ function peek({ g, v, ox }: PoseArgs): Point {
 
 // The hanging cat gets a wider canvas, with room either side to swing: the
 // head as big as when it sits, hunched down into a round body. About as tall
-// as the region before it grows, so it shows whole even there. The canvas is
+// as the cat's own rows, so set down it shows whole in them. The canvas is
 // centred on the standard frame; the scruff it hangs from is at its top middle.
 const HANG_W = 90
 // Blank rows over the drawing, for the ears as it swings.

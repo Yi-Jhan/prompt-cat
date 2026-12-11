@@ -1,7 +1,7 @@
 import type { ClientPointerEvent } from 'claude-code'
 
 import { LEAF_DIP, PLANTED, LEAF, PH, PW, SNOW_EDGE, SNOW_TAPER, clamp, round, tipDip } from './geometry'
-import { REGION_ROWS, RENEW_MS, ask, rowsFor } from './region'
+import { MAX_ROWS, REGION_ROWS, word } from './region'
 import type { CatMessage } from '../types'
 import type { CatProps } from './props'
 import {
@@ -28,7 +28,6 @@ import {
   SCRUFF_Y,
   STAR,
   STAR_LIFE,
-  TICK_MS,
   at,
   capRise,
   frameOf,
@@ -91,8 +90,6 @@ export type PoseRules = {
   work: 'type-over' | 'react' | 'ignore'
   /** Held, falling or getting over the fall: no petting, no ball or dot. */
   isHandled?: true
-  /** Up off the ground: it needs a taller region. */
-  isHopping?: true
   /** Asleep: its own tick alone, no blinking and no petting to answer. */
   isDormant?: true
   /** What it keeps on coming into the pose; all else of these goes. */
@@ -291,10 +288,6 @@ export const SHAKE_TICKS = SHAKE_FUR_TICKS + 3
 export const SHAKE_SWAY = 0.15
 export const SHAKE_HEAD = 1.5
 export const PUT_DOWN_IDLE: [number, number] = [200, 400]
-// The region is made tall for carrying while the pointer is over the cat, and
-// this long after (ticks): the desktop does not resize it mid-drag, so it has
-// to be tall before the press.
-export const READY_TICKS = 10
 
 export const NEAR = 12
 export const RUN_STEP = 1.2
@@ -329,8 +322,6 @@ export const GRUMPY_TICKS = 100
 export const HEART_EVERY = 7
 export const SLEEP_HEART_EVERY = 14
 export const TWITCH_TICKS = 3
-// While the cat needs a taller region it asks again this often (ticks).
-export const RENEW_TICKS = RENEW_MS / TICK_MS
 // Paw prints, where snow lies. Walking, a print each time it has gone this
 // far (columns), under its fore feet (sprite pixels from its left), a near
 // foot's and a far foot's by turns: the hind feet step into them.
@@ -510,10 +501,7 @@ export function createCat(env: CatEnv): Cat {
   let wasNear = false
   /** Hearts: centre column, bottom in rows, ticks lived, wobble phase. */
   let hearts: { x: number; y: number; age: number; phase: number }[] = []
-  // The rows last asked of the region, the tick they were asked at, and
-  // whether the cat was last said to be idle.
-  let askedRows = REGION_ROWS
-  let askedAt = 0
+  // What the cat last said of itself (say): whether it was idle, and of its leaf.
   let saidIdle = false
   let saidShelter = -1
   let saidFacing: 1 | -1 = 1
@@ -537,8 +525,6 @@ export function createCat(env: CatEnv): Cat {
   // Falling once let go: rows above the edge, and speed.
   let fallLift = 0
   let fallVy = 0
-  // Ticks the region stays ready to carry: the pointer was over the cat.
-  let readyT = 0
   /** Paw prints in the snow, oldest first: middle column, the near feet's row or the far, ticks snowed on. */
   let prints: { x: number; row: 0 | 1; age: number }[] = []
   // Walking: how far since the last print, whose turn the next is, where it
@@ -575,7 +561,7 @@ export function createCat(env: CatEnv): Cat {
   const between = (a: number, b: number) => a + Math.floor(rand() * (b - a + 1))
   const room = () => Math.max(0, env.size().columns - CW * PW)
   const ballRoom = () => Math.max(0, env.size().columns - BALL * PW)
-  const rows = () => env.size().rows || REGION_ROWS
+  const rows = () => env.size().rows || MAX_ROWS
   const isLooking = () => sim.lookHold > 0 || pointerX !== null
 
   // Where the ball sits against the batting paw, and the reverse.
@@ -651,7 +637,7 @@ export function createCat(env: CatEnv): Cat {
   // slowly at rest, folded under the paws.
   const flyView = (f: Fly): NonNullable<View['fly']> => {
     const isStill = f.phase === 'perch' || f.phase === 'held' || f.phase === 'caught'
-    const y = clamp(f.y + (isStill ? 0 : Math.sin(f.t * 0.6) * 0.25), 0.2, rows() - 0.2)
+    const y = clamp(f.y + (isStill ? 0 : Math.sin(f.t * 0.6) * 0.25), 0.2, REGION_ROWS - 0.2)
     const isOpen = f.phase === 'caught' ? false : f.phase === 'perch' ? Math.floor(f.t / 4) % 2 === 0 : f.t % 2 === 0
     return { x: round(f.x - (FLY_W * PW) / 2), y: round(y - (FLY_H * PH) / 2), isOpen }
   }
@@ -1203,7 +1189,7 @@ export function createCat(env: CatEnv): Cat {
     capT = 0
     clumps = []
     faceT = 0
-    tellRegion()
+    say()
   }
 
   // A heart rises from the top of the head, wherever the head is.
@@ -1227,49 +1213,30 @@ export function createCat(env: CatEnv): Cat {
     hearts = hearts.filter(h => h.age < HEART_LIFE)
   }
 
-  // The rows the cat needs now, for everything it is up to at once.
-  const neededRows = () => {
-    const isLeapingAt = (l: Laser | null) => l !== null && (l.phase === 'crouch' || l.phase === 'leap')
-    const isLeaping = isLeapingAt(laser) || isLeapingAt(hunt)
-    const isHopping = POSES[sim.pose].isHopping === true
-    return rowsFor({
-      face: faceT >= 0,
-      // Carried or falling, it needs the room above the prompt; so it does
-      // while a press or the pointer over it may pick it up.
-      carry: carry !== null || sim.pose === 'drop' || grab !== null || readyT > 0,
-      // Hearts rise or petting may make more; a leap, a hop, stars.
-      tall: hearts.length > 0 || petHold > 0 || isLeaping || isHopping || stars.length > 0,
-    })
-  }
-
   // Asleep with nobody near: nothing of the cat moves but its breath, and
   // the snow or the rain may fall in steps.
   const isIdle = () => sim.pose === 'sleep' && pointerX === null
 
   // Tells the hooks module what it keeps for the cat, in one word (a second
-  // post in the same frame would replace the first): the rows the region
-  // needs, and whether the cat is idle. Once as either changes, and again
-  // now and then while the region needs more than its own rows: it goes
-  // back down on its own if the word stops.
-  const tellRegion = () => {
-    const rows = neededRows()
+  // post in the same frame would replace the first): whether the cat is
+  // idle, and where its leaf is. Once as any of it changes, and not
+  // otherwise: each word is a trip to the hooks module and back, and what
+  // it hands on is drawn again.
+  const say = () => {
     const idle = isIdle()
     const under = shelter()
-    const isDue = rows > REGION_ROWS && now - askedAt >= RENEW_TICKS
     // Which way it faces is said only under a leaf, which leans by it.
     const isTurned = under >= 0 && sim.facing !== saidFacing
     const planted = isCovered()
     // How far the leaf it holds is tipped: the rain's drops end on it as it is.
     const dip = under >= 0 && !planted ? LEAF_DIP[pourStage()] : 0
-    if (rows === askedRows && idle === saidIdle && under === saidShelter && planted === saidPlanted && dip === saidDip && !isTurned && !isDue) return
-    askedRows = rows
+    if (idle === saidIdle && under === saidShelter && planted === saidPlanted && dip === saidDip && !isTurned) return
     saidIdle = idle
     saidShelter = under
     saidFacing = sim.facing
     saidPlanted = planted
     saidDip = dip
-    askedAt = now
-    env.tell(ask(rows, idle, under, sim.facing, planted, dip))
+    env.tell(word(idle, under, sim.facing, planted, dip))
   }
 
   // Held by the scruff: the scruff at the hand, the feet no lower than the
@@ -1305,7 +1272,7 @@ export function createCat(env: CatEnv): Cat {
     begin('carry', 0)
     carry = { x: px, h: 0, lastX: px, a: 0, va: 0, ta: 0, tva: 0 }
     moveCarried(px, py)
-    tellRegion()
+    say()
   }
 
   // Put down where it is: a little stay before it wanders off again.
@@ -1450,7 +1417,8 @@ export function createCat(env: CatEnv): Cat {
   // down on a spot.
   const pawX = () => sim.x + (sim.facing === 1 ? LASER_PAW : CW - LASER_PAW) * PW
   const catForSpot = (x: number, dir: 1 | -1) => (dir === 1 ? x - LASER_PAW * PW : x - (CW - LASER_PAW) * PW)
-  const dotHeight = (py: number) => clamp(rows() - py, 0, rows())
+  // No higher than the cat's own rows, however far up the drag goes.
+  const dotHeight = (py: number) => clamp(rows() - py, 0, REGION_ROWS)
 
   const newStalk = (x: number, y: number): Laser => ({
     x,
@@ -2080,7 +2048,6 @@ export function createCat(env: CatEnv): Cat {
     },
     startle: {
       work: 'react',
-      isHopping: true,
       view: v => {
         // Up off the ground with its fur on end, then a shake of the head.
         const t = sim.t
@@ -2096,7 +2063,6 @@ export function createCat(env: CatEnv): Cat {
     },
     spin: {
       work: 'react',
-      isHopping: true,
       step: () => {
         if (sim.t % 3 === 1) addStars()
         untilDone()
@@ -2196,12 +2162,11 @@ export function createCat(env: CatEnv): Cat {
       sim.oy = 0
     }
     if (happyT > 0) happyT--
-    if (readyT > 0) readyT--
     if (clickWait > 0 && --clickWait === 0) clicks = 0
     if (faceT >= 0) {
       if (++faceT >= FACE_TICKS) faceT = -1
       syncWork()
-      tellRegion()
+      say()
       return push()
     }
     if (env.isMotionReduced()) {
@@ -2221,7 +2186,7 @@ export function createCat(env: CatEnv): Cat {
       leafT = 0
       clumps = []
       syncWork()
-      tellRegion()
+      say()
       return push()
     }
     sim.clock++
@@ -2260,7 +2225,7 @@ export function createCat(env: CatEnv): Cat {
     const dormant = POSES[sim.pose]
     if (dormant.isDormant) {
       dormant.step?.()
-      tellRegion()
+      say()
       return push()
     }
     wasNear = false
@@ -2272,7 +2237,7 @@ export function createCat(env: CatEnv): Cat {
     petStep()
     // The pose petting may have just put it in.
     ;(POSES[sim.pose].step ?? untilDone)()
-    tellRegion()
+    say()
     push()
   }
 
@@ -2328,20 +2293,14 @@ export function createCat(env: CatEnv): Cat {
       lastPx = null
       press = null
       grab = null
-      readyT = 0
       endLaser()
       dropCarry()
-      tellRegion()
+      say()
       return
     }
     const px = e.fine?.x ?? e.x + 0.5
     const py = e.fine?.y ?? e.y + 0.5
     pointerX = px
-    // Over the cat, the region gets ready to carry it.
-    if (!carry && faceT < 0 && (e.type === 'move' || e.type === 'enter') && isOnCat(px, py)) {
-      readyT = READY_TICKS
-      tellRegion()
-    }
     if (e.type === 'down') onDown(px, py)
     if (e.type === 'move' && carry) {
       moveCarried(px, py)

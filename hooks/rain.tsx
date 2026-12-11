@@ -19,8 +19,8 @@ import type { RainProps } from './props'
 // Asleep with nobody near, the rain is redrawn once in this many ticks: it
 // falls fast, and in longer steps it would only flicker.
 const IDLE_EVERY = 2
-// Drops start this far over the region's usual rows, and only those rows show
-// them, so the rain does not reach higher while the region grows.
+// Drops start this far over the cat's own rows, and only those rows show
+// them: the rain's drawing is no taller.
 const RAIN_TOP = REGION_ROWS + 0.3
 // Columns of the region to each drop.
 const RAIN_SPREAD = 1.6
@@ -178,9 +178,9 @@ const rain: ClientModule<RainProps, Fall> = (props, surface) => {
   // Asked for less motion, nothing falls: there is no rain to see.
   if (columns <= 0 || surface.isMotionReduced) return <Box width="100%" height="100%" />
 
-  // Placed up from the region's bottom edge, which stays put as the region
-  // grows or shrinks. Far drops first, the near ones and their splashes over
-  // them. The cat is drawn over all of it, by its own Client.
+  // Placed up from the region's bottom edge, as the cat is. Far drops first,
+  // the near ones and their splashes over them. The cat is drawn over all of
+  // it, by its own Client.
   const wet = rainAt(surface.state?.t ?? 0, columns, REGION_ROWS, latest.shelter, latest.facing, latest.planted, latest.dip)
   const box = (b: Wet) => (
     <Box

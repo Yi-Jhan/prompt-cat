@@ -67,7 +67,7 @@ const snowmanClient: ClientModule<SnowmanProps> = (props, surface) => {
     const place = columns > 0 ? placeOf(terrain, columns, thaw) : null
     const man = snowman()
     // Each of its pixels the size of the cat's, placed up from the region's
-    // bottom edge, which stays put as the region grows or shrinks.
+    // bottom edge, as the cat is.
     const pw = PW / man.res
     const ph = PH / man.res
     drawn = place

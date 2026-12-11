@@ -54,6 +54,7 @@ import {
 import type { Pose } from '../hooks/sim'
 import { CAT_DEFAULTS } from '../hooks/props'
 import type { CatProps } from '../hooks/props'
+import { MAX_ROWS } from '../hooks/region'
 
 // The cat's behaviour, run on plain values: no surface, no drawing. Ticks
 // are 100 ms of the cat's time and cost next to nothing here, so a test that
@@ -64,18 +65,15 @@ const QUIET: CatProps = CAT_DEFAULTS
 function aCat(seed?: number) {
   const views: View[] = []
   const told: CatMessage[] = []
-  const size = { columns: 120, rows: 3 }
+  // The region as the hooks module draws it: as tall as it gets, always.
+  const size = { columns: 120, rows: MAX_ROWS }
   let props: CatProps = { ...QUIET }
   const cat = createCat({
     size: () => size,
     isMotionReduced: () => false,
     props: () => props,
     show: v => views.push(v),
-    tell: m => {
-      told.push(m)
-      // As the hooks module does: the region takes the rows asked for.
-      size.rows = m.rows
-    },
+    tell: m => told.push(m),
     seed,
   })
   const view = () => views[views.length - 1]!
@@ -116,17 +114,53 @@ test('with nobody about for three minutes it falls asleep, and a click wakes it'
   expect(c.cat.pose()).not.toBe('sleep')
 })
 
-test('three quick clicks bring up the big face, and the region grows for it', () => {
+test('three quick clicks bring up the big face, and it goes again', () => {
   const c = aCat()
   c.run(5)
   for (let i = 0; i < 3; i++) c.click(...c.onCat())
   c.run(1)
   expect(c.view().face).toBeGreaterThanOrEqual(0)
-  expect(c.told).toContainEqual({ rows: 7, idle: false, shelter: -1, facing: 1, planted: false, dip: 0 })
-  // It goes again, and so does the room it took.
   c.run(120)
   expect(c.view().face).toBe(-1)
-  expect(c.told[c.told.length - 1]).toEqual({ rows: 3, idle: false, shelter: -1, facing: 1, planted: false, dip: 0 })
+})
+
+// Each word is a trip to the hooks module and back, and what it hands on is
+// drawn again: the pointer coming over the cat was a hitch while the cat
+// asked for a taller region each time it did.
+test('the cat says nothing of the room it needs: not for the pointer over it, nor held up, nor the big face, nor hearts', () => {
+  const c = aCat()
+  c.run(5)
+  const said = c.told.length
+  const [x, y] = c.onCat()
+  // Over it, off it and over it again.
+  c.pointer('enter', x, y)
+  c.pointer('move', x, y)
+  c.run(3)
+  c.pointer('move', 90, y)
+  c.run(20)
+  c.pointer('move', x, y)
+  // Stroked till hearts rise.
+  for (let i = 0; i < 40; i++) {
+    c.pointer('move', x + (i % 2), y)
+    c.run(1)
+  }
+  // Picked up, held high and let go.
+  const [px, py] = c.onCat()
+  c.pointer('down', px, py)
+  c.pointer('move', px + 1, py - 0.5)
+  expect(c.cat.pose()).toBe('carry')
+  c.pointer('move', px + 3, 1)
+  c.run(5)
+  c.pointer('up', px + 3, 1)
+  c.run(80)
+  // The big face, there and gone.
+  for (let i = 0; i < 3; i++) c.click(...c.onCat())
+  c.run(1)
+  expect(c.view().face).toBeGreaterThanOrEqual(0)
+  c.run(120)
+  expect(c.views.some(v => v.hearts.length > 0)).toBe(true)
+  expect(c.told.length).toBe(said)
+  expect(c.told.every(m => !('rows' in m))).toBe(true)
 })
 
 test('a click on empty space drops a ball, and it runs for it', () => {
@@ -157,7 +191,6 @@ test('dragged by the scruff it is carried; let go up high, it falls, lands, shak
   c.pointer('down', x, y)
   c.pointer('move', x + 1, y - 0.5)
   expect(c.cat.pose()).toBe('carry')
-  expect(c.size.rows).toBe(7)
   // Lifted well up, and let go.
   c.pointer('move', x + 3, 1)
   c.run(5)
@@ -767,9 +800,9 @@ test('at the laptop in the rain it gets wet: drops fall from its head, a side at
 test('out in the rain with no leaf over it its ears are laid back, whatever it is doing on the ground: sat before its leaf is up, nodding, at its ball, on its feet; under its leaf they are up again; not pleased, nor off the ground; under a clear sky, in the snow, or asked for less motion, they are up', () => {
   const watch = (props: Partial<CatProps>, isReduced = false) => {
     const views: View[] = []
-    const size = { columns: 120, rows: 3 }
+    const size = { columns: 120, rows: MAX_ROWS }
     const all = { ...CAT_DEFAULTS, ...props }
-    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: m => void (size.rows = m.rows), seed: 5 })
+    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: () => undefined, seed: 5 })
     const seen: View[] = []
     for (let i = 0; i < 6_000; i++) {
       cat.tick()
@@ -863,9 +896,9 @@ test('wet through to the second stage it sneezes, first soon and then every so o
 test('dry, or only damp, it does not sneeze; nor where no rain is seen to fall, nor asleep', () => {
   const sneezes = (props: Partial<CatProps>, isReduced = false, ticks = WET_AT[1] + SNEEZE_AFTER + 200) => {
     const views: View[] = []
-    const size = { columns: 80, rows: 3 }
+    const size = { columns: 80, rows: MAX_ROWS }
     const all = { ...CAT_DEFAULTS, ...props }
-    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: m => void (size.rows = m.rows), seed: 1 })
+    const cat = createCat({ size: () => size, isMotionReduced: () => isReduced, props: () => all, show: v => views.push(v), tell: () => undefined, seed: 1 })
     let n = 0
     for (let i = 0; i < ticks; i++) {
       cat.tick()
@@ -941,7 +974,7 @@ test('under a clear sky, in the snow, in the thaw, or asked for less motion, no 
   const views: View[] = []
   const told: CatMessage[] = []
   const still = createCat({
-    size: () => ({ columns: 120, rows: 3 }),
+    size: () => ({ columns: 120, rows: MAX_ROWS }),
     isMotionReduced: () => true,
     props: () => ({ ...QUIET, rain: true }),
     show: v => views.push(v),

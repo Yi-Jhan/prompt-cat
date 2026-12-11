@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, Timer } from 'claude-code'
+import type { Register } from 'claude-code'
 
-import { LEASE_MS, REGION_ROWS, dipOf, facingOf, idleOf, plantedOf, rowsOf, shelterOf } from './region'
+import { MAX_ROWS, REGION_ROWS, dipOf, facingOf, idleOf, plantedOf, shelterOf } from './region'
 import type { CatProps, RainProps, SnowProps, SnowmanProps } from './props'
 import { monthOf, seedAt, skyOf, snowLies } from './weather'
 import { tallyOf, workOf } from './work'
@@ -10,8 +10,6 @@ const LONG_TURN_MS = 10_000
 
 const busy = atom({ plugin: 'prompt-cat', key: 'busy' } as const, false)
 const done = atom({ plugin: 'prompt-cat', key: 'done' } as const, 0)
-// How tall the cat's region is: what the cat last asked for (region.ts).
-const rows = atom({ plugin: 'prompt-cat', key: 'rows' } as const, REGION_ROWS)
 const typing = atom({ plugin: 'prompt-cat', key: 'typing' } as const, 0)
 const oops = atom({ plugin: 'prompt-cat', key: 'oops' } as const, 0)
 const pass = atom({ plugin: 'prompt-cat', key: 'pass' } as const, 0)
@@ -37,24 +35,9 @@ const hat = atom({ plugin: 'prompt-cat', key: 'hat' } as const, false)
 const HAT_MONTH = 12
 
 export const register: Register = on => {
-  // The lease on a taller region. held: the rows last written, so an ask for
-  // the same again only renews. lapse: the timer that ends the lease.
-  let held = REGION_ROWS
-  let lapse: Timer | undefined
-  // Writes of the rows land one after another, in the order they were made.
-  let written: Promise<unknown> = Promise.resolve()
-  const inOrder = (write: () => Promise<unknown>) => {
-    written = written.catch(() => undefined).then(write)
-    return written
-  }
-
-  // A reload lands as a turn ends: start from a quiet, short region.
+  // A reload lands as a turn ends: start from a quiet cat.
   on('session.start', async ($, e, next) => {
     await update($, busy, () => false)
-    lapse?.cancel()
-    lapse = undefined
-    held = REGION_ROWS
-    await inOrder(() => update($, rows, () => REGION_ROWS))
     await update($, idle, () => false)
     await update($, shelter, () => -1)
     await update($, typing, () => 0)
@@ -106,16 +89,14 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The cat asks for rows: the region is held there until LEASE_MS past its
-  // last ask, each ask replacing the last one's deadline. The same word says
-  // whether it is idle, handed on to the snow and the rain, and where its
-  // leaf is, handed on to the rain.
+  // The cat's word (region.ts): whether it is idle, handed on to the snow and
+  // the rain, and where its leaf is, handed on to the rain. Nothing of it is
+  // the region's height, which is the same whatever the cat is up to.
   on('ui.message', async ($, e, next) => {
     if (e.element !== 'cat') return next(e)
-    const asked = rowsOf(e.data)
-    if (asked === undefined) return next(e)
     const isIdle = idleOf(e.data)
-    if (isIdle !== undefined) await update($, idle, was => (was === isIdle ? was : isIdle))
+    if (isIdle === undefined) return next(e)
+    await update($, idle, was => (was === isIdle ? was : isIdle))
     const under = shelterOf(e.data)
     if (under !== undefined) await update($, shelter, was => (was === under ? was : under))
     const way = facingOf(e.data)
@@ -125,19 +106,6 @@ export const register: Register = on => {
     if (stuck !== undefined) await update($, planted, was => (was === stuck ? was : stuck))
     const tipped = dipOf(e.data)
     if (tipped !== undefined) await update($, dip, was => (was === tipped ? was : tipped))
-    lapse?.cancel()
-    lapse =
-      asked > REGION_ROWS
-        ? $.clock.after(LEASE_MS, () => {
-            lapse = undefined
-            held = REGION_ROWS
-            void inOrder(() => update($, rows, () => REGION_ROWS))
-          })
-        : undefined
-    if (asked !== held) {
-      held = asked
-      await inOrder(() => update($, rows, () => asked))
-    }
     return {}
   })
 
@@ -148,7 +116,9 @@ export const register: Register = on => {
     const { floatColumns, maxColumns } = e.props
     const promptColumns = floatColumns - 2 * maxColumns
     const width = Math.max(20, Math.min(floatColumns, promptColumns))
-    const height = await read($, rows)
+    // As tall as anything the cat does needs, always (region.ts): its blank
+    // rows pass the pointer on, and nothing is laid out again as it plays.
+    const height = MAX_ROWS
     const isSnowy = await read($, snow)
     const isThaw = await read($, thaw)
     const isRainy = await read($, rain)
@@ -181,7 +151,8 @@ export const register: Register = on => {
     // falling or settled in the thaw:
     // under it stands the snowman, a Client of its own again, so the field
     // lies over its foot and the three drawings each stay inside what the
-    // engine draws. The rain: its drops alone.
+    // engine draws. The rain: its drops alone. Each is the cat's own rows
+    // tall and no taller: nothing of the sky is drawn over them.
     const isIdle = await read($, idle)
     const seed = await read($, terrain)
     const snowProps: SnowProps = { terrain: seed, thaw: isThaw, idle: isIdle }
@@ -189,10 +160,10 @@ export const register: Register = on => {
     const rainProps: RainProps = { idle: isIdle, shelter: await read($, shelter), facing: await read($, facing), planted: await read($, planted), dip: await read($, dip) }
     const sky = isSnowy
       ? [
-          <Client key="snowman" module="./snowman.tsx" width={width} height={height} props={snowmanProps} />,
-          <Client key="snow" module="./snow.tsx" width={width} height={height} props={snowProps} />,
+          <Client key="snowman" module="./snowman.tsx" width={width} height={REGION_ROWS} props={snowmanProps} />,
+          <Client key="snow" module="./snow.tsx" width={width} height={REGION_ROWS} props={snowProps} />,
         ]
-      : [<Client key="rain" module="./rain.tsx" width={width} height={height} props={rainProps} />]
+      : [<Client key="rain" module="./rain.tsx" width={width} height={REGION_ROWS} props={rainProps} />]
     return (
       <Box width={0}>
         <Box position="absolute" anchor="above" right={0} bottom={0}>

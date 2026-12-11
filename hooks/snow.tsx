@@ -38,10 +38,8 @@ const FIELD_FINENESS = [
 // The most boxes the field may take: with the flakes, the snow's drawing
 // stays well inside what the engine draws.
 const FIELD_BOXES = 520
-// Flakes fall through this many rows, from a little over the tallest the
-// region gets. Only the region's usual rows show them, so the snow does not
-// reach higher while the region grows (for the pointer over the cat, ready to
-// pick it up).
+// Flakes fall through this many rows, from a little over the region's top.
+// Only the cat's own rows show them: the snow's drawing is no taller.
 const SNOW_FALL = MAX_ROWS + 0.5
 // Columns of the region to each flake.
 const SNOW_SPREAD = 1.7
@@ -166,8 +164,7 @@ const snow: ClientModule<SnowProps, Fall> = (props, surface) => {
   const { columns } = surface
   if (columns <= 0) return <Box width="100%" height="100%" />
 
-  // Placed up from the region's bottom edge, which stays put as the region
-  // grows or shrinks.
+  // Placed up from the region's bottom edge, as the cat is.
   const box = (left: number, bottom: number, width: number, height: number, color: string) => (
     <Box
       position="absolute"

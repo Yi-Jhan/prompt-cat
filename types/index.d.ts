@@ -3,9 +3,7 @@
 // each drawing is handed are picked from what is kept, in hooks/props.ts.
 
 // busy: a main-loop turn is running. done: counts main-loop turns that
-// answered after more than 10 seconds. rows: how many rows the cat's region
-// takes now, as the cat last asked (hooks/region.ts): three, or more while
-// hearts, a leap, being carried or the big face need the room. typing:
+// answered after more than 10 seconds. typing:
 // main-loop tool calls that change things (edits,
 // writes, commands) running now. oops: counts main-loop tool calls that
 // reported an error, tests aside. pass, fail: count main-loop test runs
@@ -34,7 +32,6 @@ declare module 'claude-code' {
     'prompt-cat': {
       busy: boolean
       done: number
-      rows: number
       typing: number
       oops: number
       pass: number
@@ -53,5 +50,5 @@ declare module 'claude-code' {
   }
 }
 
-/** What the cat posts: the rows its region should take from now on, whether it is idle, where its leaf is (-1: none), which way it faces, and whether the leaf is stuck in the ground over it. */
-export type CatMessage = { rows: number; idle: boolean; shelter: number; facing: 1 | -1; planted: boolean; dip: number }
+/** What the cat posts: whether it is idle, where its leaf is (-1: none), which way it faces, and whether the leaf is stuck in the ground over it. */
+export type CatMessage = { idle: boolean; shelter: number; facing: 1 | -1; planted: boolean; dip: number }

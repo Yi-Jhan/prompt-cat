@@ -30,6 +30,7 @@ import {
 } from './frame'
 import type { Prop, Rect, View } from './frame'
 import { CAT_DEFAULTS, propsOf } from './props'
+import { REGION_ROWS } from './region'
 import type { CatProps } from './props'
 import { MID, createCat } from './sim'
 
@@ -63,9 +64,8 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const frame = frameOf(v, surface.isMotionReduced)
   const { g, isFace, dx } = frame
 
-  // Everything is placed up from the region's bottom edge, which stays put as
-  // the region grows or shrinks: placed from the top, a frame drawn with the
-  // old height showed the cat rows off for a moment, a ghost above it.
+  // Everything is placed up from the region's bottom edge, where the cat's
+  // own rows are, the rows over them blank but for what rises into them.
   // base: where the grid's bottom is, rows above the edge; n: the grid's rows.
   const cell = (r: Rect, left: number, base: number, n: number, pw: number, ph: number) => (
     <Box
@@ -190,7 +190,10 @@ const cat: ClientModule<CatProps, View> = (props, surface) => {
   const under = [...farPrints, ...puffs.flatMap(({ d, p }) => soft(p, isPlain, d.x, d.y))]
   const over = [...(rolled && ball ? soft(rolled, isPlain, ball.x, ball.y) : []), ...fixed]
   return (
-    <Box width="100%" height="100%" backgroundColor={CATCHER}>
+    <Box width="100%" height="100%">
+      {/* The cat's own rows keep the pointer, the rows over them pass it on
+          to the conversation: see CATCHER. */}
+      <Box position="absolute" left={0} bottom={0} width="100%" height={REGION_ROWS} backgroundColor={CATCHER} />
       {under}
       {drawn(room, v.x + dx * PW, v.lift ?? 0, PW / RES, PH / RES)}
       {sunk}
