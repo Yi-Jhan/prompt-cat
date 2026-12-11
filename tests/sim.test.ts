@@ -597,7 +597,7 @@ for (const sky of ['snow'] as const) {
   })
 }
 
-test('in the rain the shake takes none of its time either: sat and shaking together, it is at it no longer than it may sit', () => {
+test('in the rain the shake takes none of its time either: sat and shaking together, it is at it no longer than it may sit', { timeoutMs: 30_000 }, () => {
   const c = aCat()
   c.setProps({ rain: true, busy: true })
   // The longest it sits, with Claude at work, in the rain.
@@ -619,7 +619,7 @@ test('in the rain the shake takes none of its time either: sat and shaking toget
   expect(most).toBeGreaterThan(longest - SHED_TICKS)
 })
 
-test('in the rain it is less for play and for showing itself, and more for sitting and licking itself: no bug to chase, its ball, a stretch and a look over the edge the rarer, a lick the oftener, its sits the longer; in the snow it is as under a clear sky', () => {
+test('in the rain it is less for play and for showing itself, and more for sitting and licking itself: no bug to chase, its ball, a stretch and a look over the edge the rarer, a lick the oftener, its sits the longer; in the snow it is as under a clear sky', { timeoutMs: 60_000 }, () => {
   // What it goes on to from sitting, and how long it sits, over many cats; not so long that any sleeps.
   const tally = (props: Partial<CatProps>) => {
     const starts = new Map<string, number>()

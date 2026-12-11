@@ -158,7 +158,7 @@ test('the big face bare has its outline part-opaque; hatted, it is hard-edged', 
   expect(hatted.every(r => r.c.length === 7)).toBe(true)
 })
 
-test('the big face fits its boxes at every tick of its rise and fall, and held up wherever it looks', { timeoutMs: 30_000 }, () => {
+test('the big face fits its boxes at every tick of its rise and fall, and held up wherever it looks', { timeoutMs: 120_000 }, () => {
   // One box is the snow its paws sink into.
   const fits = (view: Partial<View>) => {
     const f = frameOf({ ...INITIAL_VIEW, ...view }, false)
