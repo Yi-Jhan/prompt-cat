@@ -1338,8 +1338,11 @@ const POSES: Record<Kind, (a: PoseArgs) => Point> = {
 type Frame = { g: Grid; eye: Point; isFace: boolean; res: number; dx: number; h: number; picture: Picture }
 
 // A frame's picture at each quality, best first, and each one's boxes once
-// they have been asked for.
+// they have been asked for: a place for each quality, empty until then.
 type Picture = { paints: Paint[]; boxes: (PaintRect[] | undefined)[] }
+
+// The picture these paints are, best first, none of its boxes asked for yet.
+const pictureOf = (paints: Paint[]): Picture => ({ paints, boxes: paints.map(() => undefined) })
 
 // Anti-aliasing: the cat is drawn SS times finer still, then each SS×SS
 // block becomes one grid pixel, its colour the blend of what is in it and
@@ -1527,10 +1530,12 @@ export const TREE_BOXES = 728
  * them, or at the plainest if none does.
  */
 export function boxesWithin(f: Frame, room: number): PaintRect[] {
-  const { paints, boxes } = f.picture
+  const { picture } = f
   let b: PaintRect[] = []
-  for (let i = 0; i < paints.length; i++) {
-    b = boxes[i] ??= boxesOf(paints[i]!)
+  // The paints are read only for boxes not yet made: a frame back from being
+  // stowed (frameOf) has its boxes, and its paints only if they are asked for.
+  for (let i = 0; i < picture.boxes.length; i++) {
+    b = picture.boxes[i] ??= boxesOf(picture.paints[i]!)
     if (b.length <= room) break
   }
   return b
@@ -1739,7 +1744,7 @@ function compose(v: View): Frame {
   }
   rim(g, Math.round(RES) * SS)
   const out = downsample(g, W * RES, H * RES)
-  const picture: Picture = { paints: [out.paint, out.half, out.plain], boxes: [] }
+  const picture = pictureOf([out.paint, out.half, out.plain])
   return { g: out.g, picture, eye: [ex, ey], isFace: false, res: RES, dx: (isHanging ? HANG_DX : 0) - MARGIN, h: H }
 }
 
@@ -1811,7 +1816,7 @@ function bigFace(v: View, dy: number, pawDy: number, hold: number): Frame {
   // hatted face is hard-edged from the start, not blended until it is half
   // risen, and its boxes are not worked out twice a frame after that.
   const hard = out.g.map(row => row.map(c => (c ? COLORS[c] : null)))
-  const picture: Picture = { paints: v.hat ? [hard] : [out.plain, hard], boxes: [] }
+  const picture = pictureOf(v.hat ? [hard] : [out.plain, hard])
   return { g: out.g, picture, eye: [FACE_CX, cy], isFace: true, res: FACE_RES, dx: 0, h: FH }
 }
 
@@ -1838,7 +1843,7 @@ function prop(w: number, h: number, res: number, margin: number, edge: string, d
   // Plain: the pixels more than half filled, whole, in the colour most of
   // each is. No part-opaque edge, which is most of a small thing's boxes.
   const hard = out.g.map(row => row.map(c => (c ? COLORS[c] : null)))
-  return { picture: { paints: [out.paint, hard], boxes: [] }, edge, res, margin, rows: H * res }
+  return { picture: pictureOf([out.paint, hard]), edge, res, margin, rows: H * res }
 }
 
 /**
@@ -2037,23 +2042,127 @@ export function rectsOf(g: Grid): Rect[] {
 let memoKey = ''
 let memo: Frame | null = null
 export function frameOf(v: View, isStill: boolean): Frame {
-  const key = JSON.stringify({ ...v, snow: false, rain: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [], prints: [], clumps: [] }) + String(isStill)
+  // What of the view a frame is drawn from, and nothing else of it.
+  const of: View = { ...v, snow: false, rain: false, x: v.face < 0 ? 0 : v.x, lift: 0, ball: null, dust: [], hearts: [], dot: null, fly: null, stars: [], prints: [], clumps: [] }
+  const key = JSON.stringify(of) + String(isStill)
   if (memo && key === memoKey) return memo
-  memoKey = key
-  // Frames come round again (tail, blink, walk cycle): keep the recent ones.
-  const kept = frameCache.get(key)
-  if (kept) {
-    frameCache.delete(key)
-    frameCache.set(key, kept)
-    memo = kept
-    return kept
+  // Frames come round again (tail, blink, walk cycle), and drawing one is the
+  // most the cat's drawing does at a time: every one drawn is kept, the
+  // recent ones whole and the ones before them stowed, small.
+  let drawn = fresh.get(key)
+  if (drawn) {
+    fresh.delete(key)
+  } else {
+    const kept = stowed.get(key)
+    stowed.delete(key)
+    drawn = { frame: kept ? unstow(kept) : composeFrame(of, isStill), of, isStill }
   }
-  memo = composeFrame(v, isStill)
-  frameCache.set(key, memo)
-  if (frameCache.size > 96) frameCache.delete(frameCache.keys().next().value!)
+  fresh.set(key, drawn)
+  // The one longest unasked for is stowed; and of those stowed, the one
+  // longest so is let go.
+  if (fresh.size > FRESH_FRAMES) {
+    const [oldest, was] = fresh.entries().next().value!
+    fresh.delete(oldest)
+    stowed.set(oldest, stow(was))
+    if (stowed.size > STOWED_FRAMES) stowed.delete(stowed.keys().next().value!)
+  }
+  memoKey = key
+  memo = drawn.frame
   return memo
 }
-const frameCache = new Map<string, Frame>()
+
+/**
+ * How many frames are kept whole, as they were drawn, and how many more
+ * stowed. Whole, a frame is some hundreds of kilobytes, its pixels four times
+ * over and its boxes; stowed, some twenty: these take about what the hundred
+ * whole ones kept before did. Two hours of a cat are some two thousand
+ * different frames, and with a hundred kept, three of every four it drew it
+ * had drawn before. A frame back from being stowed is a thirtieth of the work
+ * of drawing it.
+ */
+export const FRESH_FRAMES = 32
+export const STOWED_FRAMES = 1024
+
+// A frame as it was drawn, and what it was drawn from.
+type Drawn = { frame: Frame; of: View; isStill: boolean }
+const fresh = new Map<string, Drawn>()
+const stowed = new Map<string, Stowed>()
+
+// A frame stowed: its pixels a byte each (0 none, else its code's place in
+// CODES and one), across by rows; and the boxes it had been asked for, five
+// numbers a box, its place, its size and its colour's place in SHADES. Not its
+// paints, which are most of a frame and are only read to make boxes: asked
+// for boxes it had not, it is drawn again for them, from what it was drawn
+// from.
+type Stowed = Omit<Drawn, 'frame'> &
+  Omit<Frame, 'g' | 'picture'> & { across: number; rows: number; codes: Uint8Array; boxes: (Int32Array | undefined)[] }
+
+const CODES = Object.keys(COLORS) as Code[]
+const CODE_PLACES = Object.fromEntries(CODES.map((c, i) => [c, i + 1])) as Record<Code, number>
+// Every colour a stowed box has had: few, the cat's own and the blends of
+// two of them at an edge.
+const SHADES: string[] = []
+const SHADE_PLACES = new Map<string, number>()
+
+function stow({ frame, of, isStill }: Drawn): Stowed {
+  const { g, picture, ...rest } = frame
+  const rows = g.length
+  const across = g[0]?.length ?? 0
+  const codes = new Uint8Array(across * rows)
+  for (let y = 0; y < rows; y++) {
+    const row = g[y]!
+    for (let x = 0; x < across; x++) {
+      const c = row[x]
+      if (c) codes[y * across + x] = CODE_PLACES[c]
+    }
+  }
+  const boxes = picture.boxes.map(list => {
+    if (!list) return undefined
+    const packed = new Int32Array(list.length * 5)
+    list.forEach((r, i) => {
+      let shade = SHADE_PLACES.get(r.c)
+      if (shade === undefined) {
+        shade = SHADES.push(r.c) - 1
+        SHADE_PLACES.set(r.c, shade)
+      }
+      packed[i * 5] = r.x
+      packed[i * 5 + 1] = r.y
+      packed[i * 5 + 2] = r.w
+      packed[i * 5 + 3] = r.h
+      packed[i * 5 + 4] = shade
+    })
+    return packed
+  })
+  return { ...rest, of, isStill, across, rows, codes, boxes }
+}
+
+function unstow({ of, isStill, across, rows, codes, boxes, ...rest }: Stowed): Frame {
+  const g = grid(across, rows)
+  for (let y = 0; y < rows; y++) {
+    const row = g[y]!
+    for (let x = 0; x < across; x++) {
+      const place = codes[y * across + x]!
+      if (place !== 0) row[x] = CODES[place - 1]!
+    }
+  }
+  let paints: Paint[] | undefined
+  const picture: Picture = {
+    boxes: boxes.map(packed => {
+      if (!packed) return undefined
+      const list: PaintRect[] = []
+      for (let i = 0; i < packed.length; i += 5) {
+        list.push({ x: packed[i]!, y: packed[i + 1]!, w: packed[i + 2]!, h: packed[i + 3]!, c: SHADES[packed[i + 4]!]! })
+      }
+      return list
+    }),
+    // Drawn again, the first time they are asked for.
+    get paints() {
+      return (paints ??= composeFrame(of, isStill).picture.paints)
+    },
+  }
+  return { ...rest, g, picture }
+}
+
 function composeFrame(v: View, isStill: boolean): Frame {
   let memo: Frame
   if (v.face < 0) {

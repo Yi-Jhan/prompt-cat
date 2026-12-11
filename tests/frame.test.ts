@@ -7,6 +7,7 @@ import {
   FACE_RES,
   FACE_TICKS,
   FH,
+  FRESH_FRAMES,
   FW,
   INITIAL_VIEW,
   RES,
@@ -291,6 +292,31 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
     }
   })
 }
+
+// A frame is kept once it is drawn: the recent ones whole, the ones before
+// them stowed small, without their paints.
+test('a frame come round again after more others than are kept whole is the frame it was: its pixels, its eye and the boxes it had; asked for plainer boxes than it had, it is drawn for them again', () => {
+  const view: View = { ...INITIAL_VIEW, kind: 'side', facing: -1, hat: true, legs: 2, tail: 1, cap: 2 }
+  const first = frameOf(view, false)
+  const best = boxesWithin(first, TREE_BOXES - 1)
+  // As many others as are kept whole and one more, each another frame: a
+  // sleeping cat's breath, a little further every time.
+  for (let i = 1; i <= FRESH_FRAMES + 1; i++) frameOf({ ...INITIAL_VIEW, kind: 'sleep', breath: i / 100 }, false)
+  const again = frameOf(view, false)
+  // Back from being stowed, not drawn afresh: it has the boxes it had made,
+  // before any are asked of it, and none of the others.
+  expect(again).not.toBe(first)
+  expect(again.picture.boxes).toEqual([best, undefined, undefined])
+  expect(again.g).toEqual(first.g)
+  expect([again.eye, again.isFace, again.res, again.dx, again.h]).toEqual([first.eye, first.isFace, first.res, first.dx, first.h])
+  expect(boxesWithin(again, TREE_BOXES - 1)).toEqual(best)
+  // Its paints are the ones it was drawn with, and its boxes theirs, at
+  // every quality.
+  expect(again.picture.paints).toEqual(first.picture.paints)
+  expect(amiss(again)).toEqual([])
+  // Asked for again at once, it is that frame.
+  expect(frameOf(view, false)).toBe(again)
+})
 
 test('the big face and a startled cat: their boxes are their pictures too', () => {
   for (const view of [{ face: 40, hat: true }, { face: 40 }, { face: 43 }, { face: 20, hat: true }, { eyes: 'shock', isPuffed: true, hat: true }, { paw: 'lick', pawT: 1, hat: true }] as Partial<View>[]) {
