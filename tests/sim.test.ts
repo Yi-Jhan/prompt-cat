@@ -1124,7 +1124,8 @@ test('under its leaf it watches one drop in three, the first of them the first: 
     expect(down).toContain(0)
   })
 
-  // The pointer about, on its other side: its eyes are on that, bead or none.
+  // The pointer about, on its other side: its eyes are on that, bead or none,
+  // but while it has a paw up to one (the test after this).
   const other = rained({ busy: true })
   expect(other.stepUntil(() => other.c.cat.pose() !== 'sit')).toBe(true)
   expect(other.stepUntil(() => other.c.view().leaf === 2)).toBe(true)
@@ -1132,7 +1133,7 @@ test('under its leaf it watches one drop in three, the first of them the first: 
   other.c.pointer('move', w.x + MIDDLE - w.facing * 20, 1.5)
   const pointed = watch(other.c, other.ticks, other.step)
   expect(pointed.beads.length).toBeGreaterThan(5)
-  expect(pointed.held.every(t => t.v.ox === -w.facing)).toBe(true)
+  expect(pointed.held.every(t => t.v.bat !== 0 || t.v.ox === -w.facing)).toBe(true)
 })
 
 test('in the rain it is sleepier: quiet two minutes it sleeps, where under a clear sky or in the snow it takes three', () => {
@@ -1169,7 +1170,7 @@ test('in the rain it is sleepier: quiet two minutes it sleeps, where under a cle
   }
 })
 
-test('one drop in six, the fourth the first, it bats: a paw up to the bead as it gathers, at it, and the drop falls sooner for it; no paw up at any other, and the leaf is up the while', () => {
+test('one drop in six, the fourth the first, it bats: a paw up to the bead as it gathers, at it, and the drop falls sooner for it; no paw up at any other, and the leaf is up the while; its paw up, its eyes are on the bead whatever the pointer is about', () => {
   const { c, ticks, step, stepUntil } = rained({ busy: true })
   expect(stepUntil(() => c.cat.pose() !== 'sit')).toBe(true)
   expect(stepUntil(() => c.view().leaf === 2)).toBe(true)
@@ -1212,6 +1213,22 @@ test('one drop in six, the fourth the first, it bats: a paw up to the bead as it
   expect(beads[1]! - beads[0]!).toBe(LEAF_DRIP)
   expect(BAT_FIRST % LEAF_WATCH).toBe(0)
   expect(LEAF_BAT % LEAF_WATCH).toBe(0)
+
+  // The pointer about, on its other side: its paw up, its eyes are up on the
+  // bead all the same, to the leaf's low side; the paw down, on the pointer.
+  const other = rained({ busy: true })
+  expect(other.stepUntil(() => other.c.cat.pose() !== 'sit')).toBe(true)
+  expect(other.stepUntil(() => other.c.view().leaf === 2)).toBe(true)
+  const w = other.c.view()
+  other.c.pointer('move', w.x + MIDDLE - w.facing * 20, 1.5)
+  const start = other.ticks.length
+  other.step(LEAF_DRIP * 8)
+  const pointed = other.ticks.slice(start)
+  expect(pointed.every(t => t.pose === 'sit' && t.v.leaf === 2)).toBe(true)
+  const batting = pointed.filter(t => t.v.bat !== 0)
+  expect(batting.length).toBeGreaterThanOrEqual(BAT_RISE * 2 + 2)
+  expect(batting.every(t => t.v.ox === w.facing && t.v.oy === -1)).toBe(true)
+  expect(pointed.filter(t => t.v.bat === 0).every(t => t.v.ox === -w.facing)).toBe(true)
 })
 
 test('held up, rain pools on the leaf, more of it sit after sit; brimming, the cat tips the leaf and pours it off the tip in the time it sits, looking up at it, and says how far the leaf is tipped', () => {

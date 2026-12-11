@@ -1855,6 +1855,7 @@ export function createCat(env: CatEnv): Cat {
       // many it bats, a paw up to the bead, and that one falls sooner. One drop
       // in so many it watches, unless it is watching the pointer: up at the
       // bead as it gathers, on the leaf's low side, and after it as it falls.
+      // The one it bats it watches for as long as its paw is up, pointer or none.
       view: v => {
         const leaf = leafStage()
         if (leaf === 0) return v
@@ -1883,7 +1884,10 @@ export function createCat(env: CatEnv): Cat {
         // Reaching for the bead it cranes up after its paw: its head is ducked
         // the less, the further up the paw is.
         const bat = batStage()
-        const watching = { ...(gaze === null ? held : { ...held, ox: v.facing, oy: gaze }), bat, headDy: held.headDy - bat }
+        // Its paw up, its eyes are up on the bead, to the leaf's low side,
+        // whatever the pointer is about: it looks where it reaches.
+        const eyed = bat !== 0 ? { ...held, ox: v.facing, oy: -1 } : gaze === null ? held : { ...held, ox: v.facing, oy: gaze }
+        const watching = { ...eyed, bat, headDy: held.headDy - bat }
         if (!isBead) return watching
         const size = dripT < LEAF_DRIP - LEAF_BEAD[1] ? 1 : 2
         return { ...watching, clumps: [...v.clumps, { x: round(tip - (size * PW) / 2), y: round((LEAF.tipUp - size) * PH), size }] }
